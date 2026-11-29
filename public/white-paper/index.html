@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Fatropay White Paper | Crypto Checkout and Financial Automation</title>
+    <meta name="description" content="How Fatropay connects merchant checkout, wallet custody, instant and scheduled transfers, swaps, AI assistance, and QIE Mainnet.">
+    <link rel="canonical" href="https://fatropay.app/white-paper">
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/site.css">
+    <link rel="stylesheet" href="/mobile.css">
+    <link rel="stylesheet" href="/company.css">
+</head>
+<body class="company-page">
+<header class="company-header wrap">
+    <a class="brand" href="/">◈ fatropay</a>
+    <nav aria-label="Company"><a href="/about">About</a><a href="/white-paper" aria-current="page">White paper</a><a href="/login">Log in</a></nav>
+</header>
+<main class="wrap">
+    <header class="company-hero">
+        <h1>Fatropay white paper</h1>
+        <p class="intro">Crypto checkout and financial operations for online commerce.</p>
+        <p class="muted">Product and technical overview · November 2026</p>
+    </header>
+    <div class="paper-layout">
+        <nav class="paper-nav" aria-label="Contents">
+            <a href="#overview">Purpose and workflow</a>
+            <a href="#checkout">Checkout and invoicing</a>
+            <a href="#wallet">Wallets and custody</a>
+            <a href="#schedules">Instant and scheduled transfers</a>
+            <a href="#swaps">Token swaps</a>
+            <a href="#assistant">AI assistant</a>
+            <a href="#qie">QIE Mainnet and contracts</a>
+            <a href="#networks">Assets and networks</a>
+            <a href="#architecture">Architecture and reliability</a>
+            <a href="#fees">Fees and limits</a>
+            <a href="#users">Who it serves</a>
+            <a href="#roadmap">Roadmap</a>
+            <a href="#operations">Operating scope</a>
+        </nav>
+        <article class="paper-body">
+            <section id="overview">
+                <h2>Purpose and workflow</h2>
+                <p>Online businesses that accept cryptocurrency need a way to quote a customer price, reconcile the payment on the correct network, and manage the funds after the sale. Many of these steps happen in separate systems. Fatropay connects customer checkout, payment verification, merchant wallets, and outgoing payments in one workspace.</p>
+                <ol>
+                    <li>The merchant creates a payment link, invoice, or website checkout.</li>
+                    <li>The customer selects an offered asset and network and receives the exact amount and address for that payment.</li>
+                    <li>Fatropay tracks confirmation and settles eligible proceeds to the merchant’s assigned wallet.</li>
+                    <li>The merchant can keep the balance, send a payment, schedule a transfer, or request a swap quote for a supported pair.</li>
+                </ol>
+                <p>The purpose is to help merchants use crypto for ongoing business operations as well as payment acceptance.</p>
+            </section>
+
+            <section id="checkout">
+                <h2>Checkout, invoicing, and integrations</h2>
+                <h3>Payment links and website checkout</h3>
+                <p>A merchant can share a hosted payment link, publish a branded embed on a domain verified by DNS, or create a checkout session through the merchant API and render a custom interface. A checkout can contain one USD price or a selection of products with different prices. The buyer chooses from the merchant’s offered assets and networks. Fatropay quotes the exact crypto amount and creates a payment address for that checkout.</p>
+                <h3>Invoices</h3>
+                <p>Merchants can issue numbered USD invoices with business and customer details, quantities, prices, discounts, tax, and due dates. The published invoice displays the itemized calculation and carries its total into the linked crypto checkout. Merchants can preview the invoice before issuing it and use the AI assistant to draft its content or change its appearance.</p>
+                <h3>Payment verification</h3>
+                <p>Payment pages show an expiration time and payment status. Fatropay distinguishes confirmed, partial, and late payments so the merchant can decide how to fulfill an order. Merchant applications can verify signed webhook events and use confirmation updates to reconcile their own order records.</p>
+                <p><a href="/developers/checkout">Checkout API and webhook documentation</a> · <a href="/developers/checkout/install.html">Website installation guide</a></p>
+            </section>
+
+            <section id="wallet">
+                <h2>Wallets, custody, and signing</h2>
+                <p>Fatropay creates a blockchain address for each checkout payment. After the required confirmations, its settlement service moves eligible proceeds to the merchant’s assigned receiving wallet on that network. Direct deposits go to the assigned receiving address. The dashboard shows total and confirmed balances by asset and network, with estimated USD values where pricing is available.</p>
+                <p><strong>Assigned Fatropay wallets are server-managed.</strong> Fatropay’s infrastructure holds or can use the keys that sign supported settlement, recovery, and authorized outgoing transactions. Application-managed keys are encrypted at rest. A configured Bitcoin Core wallet can manage Bitcoin keys. The merchant controls the transfer instructions and authorization through their Fatropay account. The transaction PIN authorizes outgoing transactions. Optional two-factor authentication protects sign-in. The wallet key signs the blockchain transaction.</p>
+                <p>Merchants can retain funds in their assigned wallet for later use or withdraw to a compatible external address. When funds arrive in a wallet whose private keys the merchant alone holds, signing authority stays with that merchant. Connected-wallet QIEDEX swaps follow that external wallet’s signing model. Standard Fatropay balances carry no interest or yield.</p>
+            </section>
+
+            <section id="schedules">
+                <h2>Instant and scheduled transfers</h2>
+                <p>For an immediate transfer, the merchant reviews the sender, recipient, network, amount, and estimated network expense. The merchant can enter an asset quantity or request a USD-based quote when pricing is available. Fatropay displays the exact token amount before authorization. An enabled transaction PIN authorizes the transfer. Accounts without a transaction PIN use their password.</p>
+                <p>Merchants can schedule one-time, daily, weekly, biweekly, monthly, or month-end payments. The schedule records the time zone and preserves the approved local time across recurring runs. A monthly payment uses the last available day in shorter months. The authorization covers the recipient, network, exact asset amount, recurrence, and maximum network expense. Creation requires a transaction PIN.</p>
+                <p>The worker checks confirmed spendable funds and the fee cap when a transfer is due. A schedule does not reserve funds. Failed or missed runs appear in history, and merchants can cancel future occurrences. Each occurrence uses a stable execution identifier so an interruption can be reconciled against the original transaction. A submitted transaction follows the network’s confirmation rules.</p>
+            </section>
+
+            <section id="swaps">
+                <h2>Token swaps</h2>
+                <p>The Swap screen identifies each asset by network and shows the amount paid, the amount expected, and the route before the merchant continues. A listed asset may be available for deposits and transfers while a particular swap pair or amount is unavailable.</p>
+                <h3>Swaps from Fatropay balances</h3>
+                <p>The exchange adapter supports Exolix, ChangeNOW, and SimpleSwap where provider credentials and access are configured. Fatropay compares usable fixed-rate quotes for the exact pair and amount and displays the provider and highest quoted payout. After review, the merchant authorizes the source transfer to the provider’s deposit address. The provider handles the exchange and pays out to the merchant’s assigned destination wallet. Confirmation times, minimum trade sizes, and route availability depend on the provider and the networks.</p>
+                <h3>Direct swaps on QIE</h3>
+                <p>For eligible QIE Mainnet pairs, Fatropay obtains a QIEDEX quote and prepares the router transaction. The connected wallet holder reviews the minimum output and approves the transaction. Results return to that wallet. This route supports native QIE and eligible QIE-based tokens through QIEDEX liquidity.</p>
+                <p><a href="https://api.dex.qie.digital/openapi.json">QIEDEX API specification</a></p>
+            </section>
+
+            <section id="assistant">
+                <h2>AI assistance and user control</h2>
+                <p>Fatropay AI can draft checkout pages and invoices, adapt their appearance, and answer questions about balances, receipts, or scheduled transfers from the signed-in merchant’s account. Merchants can revisit saved conversations and preview a draft before continuing.</p>
+                <p>For an instruction such as “Send $50 in ETH on Ethereum to this wallet,” the assistant prepares transfer details and asks for missing information. The merchant then opens the ordinary transfer review, checks the exact amount and network fee, and authorizes the transaction. For a recurring payment, the assistant can prepare the schedule for the merchant to review separately. Financial authorization happens in dedicated Fatropay controls.</p>
+                <p>The wallet and payment services validate the instructions and submit authorized transactions. The AI assistant has no signing key and cannot authorize a transfer on the merchant’s behalf.</p>
+            </section>
+
+            <section id="qie">
+                <h2>QIE Mainnet and smart contracts</h2>
+                <h3>Identity and payment acceptance</h3>
+                <p>Merchants can link QIE ID to a Fatropay account and sign in by approving a wallet signature. Fatropay verifies the signer against the QIE ID record on QIE Mainnet. Native QIE is available as a checkout asset on chain 1990 when the network is configured.</p>
+                <h3>Fatropay’s native QIE payout contract</h3>
+                <p>Fatropay’s deployed payout contract forwards the native QIE supplied by the calling wallet to the specified recipient. It records a payout event and rejects a repeated payout identifier from the same payer. When configured, Fatropay routes eligible native QIE checkout settlements, manual withdrawals, and authorized scheduled payouts through the contract. The application manages schedules and due dates and checks the resulting on-chain receipt.</p>
+                <p><a href="https://mainnet.qie.digital/address/0x0CFC688161c1cB3E52F5467FFca56cd030f84a85?tab=contract">Fatropay payout contract on QIE Explorer</a> · <a href="https://mainnet.qie.digital/tx/0x56f48a5af5975a5f4de381e525f23709a15ba9bc3cdf22245f9ed2f275709b11">Deployment transaction</a></p>
+                <h3>QIEDEX execution</h3>
+                <p>Direct QIE swaps execute through the QIEDEX router. Fatropay’s payout contract handles the movement of native QIE for supported payout flows. If a cross-chain exchange is funded by a native QIE withdrawal, the payout contract can send the deposit, and the selected exchange handles conversion.</p>
+            </section>
+
+            <section id="networks">
+                <h2>Assets and networks</h2>
+                <p>The built-in mainnet registry includes the assets below. Availability depends on the deployment, network providers, and the operation being requested. QIEDEX tokens can be available as connected-wallet swap assets independently of the Fatropay merchant wallet registry.</p>
+                <div class="paper-table"><table>
+                    <caption>Built-in Fatropay wallet and checkout assets by network</caption>
+                    <thead><tr><th scope="col">Network</th><th scope="col">Native asset</th><th scope="col">Built-in tokens</th></tr></thead>
+                    <tbody>
+                        <tr><td>QIE Mainnet</td><td>QIE (QIEV3 in the registry)</td><td>—</td></tr>
+                        <tr><td>Ethereum</td><td>ETH</td><td>USDT, USDC, LINK, WBTC</td></tr>
+                        <tr><td>BNB Smart Chain</td><td>BNB</td><td>Binance-Peg USDT and USDC</td></tr>
+                        <tr><td>Polygon PoS</td><td>POL</td><td>USDT0 (shown as USDT), native USDC</td></tr>
+                        <tr><td>Avalanche C-Chain</td><td>AVAX</td><td>USDT, native USDC</td></tr>
+                        <tr><td>Bitcoin</td><td>BTC</td><td>—</td></tr>
+                        <tr><td>Bitcoin Cash</td><td>BCH</td><td>—</td></tr>
+                        <tr><td>Solana</td><td>SOL</td><td>USDT and USDC on the classic SPL Token program</td></tr>
+                        <tr><td>Tron</td><td>TRX</td><td>TRC-20 USDT</td></tr>
+                    </tbody>
+                </table></div>
+            </section>
+
+            <section id="architecture">
+                <h2>Technical architecture and reliability</h2>
+                <p>The application serves the merchant dashboard, public checkout and invoice pages, and the merchant API. PostgreSQL stores accounts, payments, settlement and withdrawal records, schedules, webhook deliveries, and chat state. SQLite supports local development. Chain adapters validate addresses, check balances and receipts, estimate fees, and prepare network-specific transactions.</p>
+                <p>Dashboard reads and writes are scoped to the signed-in merchant. Sensitive operations use session and request validation. Email verification and password recovery are available. Merchants can enable two-factor authentication and a transaction PIN. An enabled PIN can unlock an idle dashboard session while that session remains valid.</p>
+                <p>Fatropay records signed outgoing transactions before broadcasting them. If submission is interrupted, reconciliation checks the original transaction rather than creating another one. Worker leases prevent overlapping jobs from processing the same operation concurrently. Where configured, email notifications report account and payment activity. A dashboard receipt shows transaction progress as the chain confirms it.</p>
+            </section>
+
+            <section id="fees">
+                <h2>Fees and operational limits</h2>
+                <p>The default platform settlement fee is 0.5% of confirmed received funds, subject to deployment configuration. Network fees vary by chain and transaction. Some transfers require a recipient account reserve. Fatropay displays estimated outgoing network costs during review, and scheduled payments use the fee cap approved by the merchant.</p>
+                <p>Swap quotes reflect the provider’s terms for the asset pair and amount. Source network fees are shown in the transfer review for balance-funded swaps or in the connected wallet for QIEDEX swaps. USD values are estimates, while on-chain transfers and balances are denominated in the selected asset.</p>
+            </section>
+
+            <section id="users">
+                <h2>Who Fatropay serves</h2>
+                <p>Fatropay serves online stores, independent sellers, freelancers, and digital businesses that want to accept crypto and use it for expenses. It also serves developers who need a checkout API and signed payment events for their order system. Merchants can schedule supplier, contractor, or employee payments when they have the recipient addresses and the required balance.</p>
+            </section>
+
+            <section id="roadmap">
+                <h2>Roadmap</h2>
+                <p>Planned work includes platform-specific commerce integrations, saved recipients, batch payouts, balance-aware funding alerts, and expanded reporting. Additional networks and exchange routes depend on reliable transaction handling and liquidity. Automated balance allocation is a future feature.</p>
+            </section>
+
+            <section id="operations">
+                <h2>Operating scope</h2>
+                <p>This paper describes the product and its technical design. Feature availability varies by deployment and provider configuration. Testnet environments use test assets and separate account and wallet settings. The operating entity, jurisdictions served, product terms, and compliance disclosures belong in the applicable service policies.</p>
+            </section>
+        </article>
+    </div>
+</main>
+<footer class="wrap"><a class="brand" href="/">◈ fatropay</a><div><a href="/about">About</a><a href="/developers/checkout">API documentation</a></div></footer>
+</body>
+</html>

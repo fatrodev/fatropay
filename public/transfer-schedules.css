@@ -1,0 +1,17 @@
+#transfer-schedules-modal {width:min(690px,calc(100% - 24px))}
+.schedule-form {display:grid;gap:7px;margin:12px 0 0}
+.schedule-form input,.schedule-form select {width:100%;min-width:0;margin:0}
+.schedule-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.schedule-fields>div {display:grid;gap:5px}
+.schedule-actions {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.schedule-list {display:grid;gap:8px;margin:12px 0 0;padding:0;list-style:none}
+.schedule-list li {display:grid;gap:6px;padding:12px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.schedule-list p,.schedule-details dd {margin:0}
+.schedule-details {display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 14px;margin:0}
+.schedule-details dd {overflow-wrap:anywhere}
+#schedule-status:empty {display:none}
+@media(max-width:540px) {
+    .schedule-fields {grid-template-columns:1fr}
+    .schedule-details {grid-template-columns:1fr}
+    .schedule-details dd {margin-bottom:8px}
+}

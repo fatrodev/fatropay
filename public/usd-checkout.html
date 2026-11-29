@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Select payment token · Fatropay</title>
+  <link rel="stylesheet" href="/checkout.css">
+  <link rel="stylesheet" href="/usd-checkout.css">
+<link rel="stylesheet" href="/icons.css"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="stylesheet" href="/mobile.css"></head>
+<body>
+  <header class="brand"><a href="/">◈ fatropay</a><span>Secure crypto payment</span></header>
+  <main class="checkout usd-checkout">
+    <div class="checkout-top"><span class="mainnet" id="checkout-environment">Network</span><span>Time remaining <strong id="timer">—</strong></span></div>
+    <section class="payment-summary">
+      <p class="eyebrow">PAYMENT REQUEST</p>
+      <h1>Choose how to pay</h1>
+      <p id="merchant" class="muted" aria-live="polite">Loading payment…</p>
+      <p id="reference" class="muted"></p><div class="usd-total" id="total" aria-live="polite">—</div>
+      <p class="muted">Select your token and network.<br>We’ll calculate the amount to send.</p>
+    </section>
+    <form id="selection" hidden>
+      <label for="asset">Token and network</label>
+      <select id="asset" required></select>
+      <p id="token-availability" class="muted" hidden>Only one token and network option currently has a quote. You can refresh the options before choosing.</p>
+      <div id="quote-summary" class="quote-summary" role="status" aria-live="polite" hidden>
+        <span class="eyebrow">AMOUNT TO SEND</span>
+        <p id="quote"></p><details><summary>Exact token amount</summary><p id="exact-quote"></p></details>
+      </div>
+      <p class="usd-note muted">Your wallet may charge a network sending fee.</p>
+      <button id="continue" type="submit" disabled>Continue to checkout <span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-up-right"></use></svg></span></button>
+    </form>
+    <p id="error" role="alert"></p>
+    <button id="retry" type="button" hidden>Refresh payment options</button>
+    <footer>Powered by Fatropay <span>Crypto payments, connected.</span></footer>
+  </main>
+  <script src="/amount-format.js"></script><script src="/usd-checkout.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,63 @@
+import { formatUnits } from 'ethers';
+import { networks } from './networks.js';
+import { filterWalletDeposits } from './wallet-history.js';
+
+const lookbackMs = 7 * 86400000;
+const cursorKey = 'wallet_deposit_alert_cursor';
+
+export function walletDepositAlerts({ db, assets, enabled, walletActivity, alerts, now = Date.now }) {
+    const byNetwork = new Map();
+    for (const asset of assets) {
+        if (!enabled(asset.network)) continue;
+        const list = byNetwork.get(asset.network) ?? [];
+        list.push(asset);
+        byNetwork.set(asset.network, list);
+    }
+
+    async function scan(row, cutoff) {
+        for (const asset of byNetwork.get(row.network)) {
+            const income = await walletActivity(asset,row.merchant_id).catch(() => []);
+            const recent = income.filter(item => item.status === 'confirmed' && Date.parse(item.created_at) >= cutoff);
+            const deposits = await filterWalletDeposits(db,asset,row.merchant_id,recent);
+            for (const item of deposits) {
+                await alerts.merchant(row.merchant_id, 'wallet-deposit:' + asset.id + ':' + item.transaction_hash,
+                    'You received ' + asset.symbol + ' in your Fatropay wallet',
+                    'Your wallet received ' + formatUnits(item.amount,asset.decimals) + ' ' + asset.symbol +
+                    ' on ' + networks[asset.network].name + '.\n\nTransaction: ' + item.transaction_hash +
+                    '\n\nOpen Token Details in your wallet to see this deposit.');
+            }
+        }
+    }
+
+    async function tick({ budgetMs = 10000 } = {}) {
+        if (!byNetwork.size) return;
+        const started = Date.now(), cutoff = now() - lookbackMs;
+        const saved = await db.prepare('SELECT value FROM app_meta WHERE key=?').get(cursorKey);
+        const [merchant, network] = saved ? JSON.parse(saved.value) : ['', ''];
+        const ids = [...byNetwork.keys()];
+        const rows = await db.prepare(`
+            SELECT wallets.merchant_id, wallets.network FROM (
+                SELECT merchant_id, 'ethereum' AS network FROM account_wallets
+                UNION SELECT merchant_id, network FROM network_wallets
+                UNION SELECT merchant_id, 'bitcoin' AS network FROM bitcoin_wallets
+                UNION SELECT merchant_id, network FROM chain_wallets
+            ) AS wallets
+            WHERE wallets.network IN (${ids.map(() => '?').join(',')})
+              AND (wallets.merchant_id>? OR (wallets.merchant_id=? AND wallets.network>?))
+              AND EXISTS(SELECT 1 FROM users WHERE users.merchant_id=wallets.merchant_id)
+            ORDER BY wallets.merchant_id,wallets.network LIMIT 8
+        `).all(...ids,merchant,merchant,network);
+        let cursor = ['', ''];
+        for (let offset = 0; offset < rows.length; offset += 4) {
+            if (offset && Date.now() - started >= budgetMs) break;
+            const batch = rows.slice(offset,offset + 4);
+            await Promise.allSettled(batch.map(row => scan(row,cutoff)));
+            const last = batch.at(-1);
+            cursor = [last.merchant_id,last.network];
+        }
+        await db.prepare('INSERT INTO app_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+            .run(cursorKey,JSON.stringify(cursor));
+    }
+
+    return { tick };
+}

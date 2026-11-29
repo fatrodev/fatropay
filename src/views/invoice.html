@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Invoice · Fatropay</title>
+    <link rel="icon" href="/favicon.ico">
+    <link rel="stylesheet" href="/invoice.css">
+    <script type="module" src="/invoice.js"></script>
+</head>
+<body>
+<main class="invoice">
+    <p id="invoice-loading" role="status">Loading invoice…</p>
+    <div id="invoice-document" hidden>
+        <p id="invoice-preview-notice" hidden>Draft preview</p>
+        <header class="invoice-header">
+            <div><p id="invoice-testnet" hidden>Testnet · Test payments only</p><p class="invoice-label" id="invoice-number"></p><h1>Invoice</h1><p id="invoice-company-heading"></p></div>
+            <div class="invoice-header-total"><span>Invoice total in USD</span><strong id="invoice-hero-total"></strong></div>
+        </header>
+        <section class="invoice-parties" aria-label="Billing details">
+            <div id="invoice-from"></div><div id="invoice-to"></div><div id="invoice-dates"></div>
+        </section>
+        <div class="invoice-items">
+            <table><thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead>
+            <tbody id="invoice-items"></tbody></table>
+        </div>
+        <section class="invoice-summary" aria-label="Invoice totals">
+            <div id="invoice-notes"></div><dl id="invoice-totals"></dl>
+        </section>
+        <section class="invoice-checkout" id="invoice-actions" hidden>
+            <p id="invoice-status" role="status"></p>
+            <button id="invoice-pay" type="button">Continue to payment</button>
+        </section>
+        <footer>Powered by <a href="/">◈ Fatropay</a></footer>
+    </div>
+</main>
+</body>
+</html>

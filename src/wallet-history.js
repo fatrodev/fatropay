@@ -1,0 +1,176 @@
+import { createHash } from 'node:crypto';
+import { networks } from './networks.js';
+import { btcSats } from './bitcoin.js';
+import { tronHex } from './chain-utils.js';
+
+const count = 100;
+const validHash = /^[a-zA-Z0-9]{30,100}$/;
+const sameAddress = (left, right) => typeof left === 'string' && left.toLowerCase() === right.toLowerCase();
+const units = value => {
+    if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 0 ? BigInt(value) : 0n;
+    return typeof value === 'string' && /^(?:\d{1,80}|0x[0-9a-f]{1,64})$/i.test(value) ? BigInt(value) : 0n;
+};
+
+async function evmTransfers(asset, address, provider, required) {
+    const categories = asset.contract ? ['erc20'] : ['external', 'internal'];
+    const [{ transfers }, tip] = await Promise.all([
+        provider.send('alchemy_getAssetTransfers', [{
+            toAddress: address, category: categories, excludeZeroValue: true, withMetadata: true,
+            order: 'desc', maxCount: '0x' + count.toString(16),
+            ...(asset.contract ? { contractAddresses: [asset.contract] } : {})
+        }]),
+        provider.getBlockNumber()
+    ]);
+    const seen = new Set();
+    return transfers.filter(row => {
+        if (!row.uniqueId) return true;
+        if (seen.has(row.uniqueId)) return false;
+        seen.add(row.uniqueId);
+        return true;
+    }).filter(row => categories.includes(row.category) && sameAddress(row.to, address) &&
+        !sameAddress(row.from, address) && (!asset.contract || sameAddress(row.rawContract?.address, asset.contract)))
+        .map(row => ({ hash:row.hash, value:units(row.rawContract?.value), time:Date.parse(row.metadata?.blockTimestamp),
+            confirmations:Number.isSafeInteger(tip) && /^0x[0-9a-f]+$/i.test(row.blockNum) ? tip - Number(row.blockNum) + 1 : 0, required }));
+}
+
+async function qieTransfers(asset, address, fetcher, required, rpc) {
+    const base = new URL(networks[asset.network].explorer).origin;
+    const suffix = asset.contract ? 'token-transfers' : 'transactions';
+    const url = new URL('/api/v2/addresses/' + encodeURIComponent(address) + '/' + suffix, base);
+    if (!asset.contract) url.searchParams.set('filter', 'to');
+    const [response, tip] = await Promise.all([
+        fetcher(url, { signal:AbortSignal.timeout(6000), redirect:'error' }),
+        asset.contract ? rpc(asset.network).then(provider => provider.getBlockNumber()).catch(() => null) : null
+    ]);
+    if (!response.ok) throw Error('QIE explorer unavailable');
+    const { items } = await response.json();
+    return items.filter(row => sameAddress(row.to?.hash, address) && !sameAddress(row.from?.hash, address) &&
+        (asset.contract ? sameAddress(row.token?.address_hash ?? row.token?.address, asset.contract) : row.status === 'ok'))
+        .map(row => ({ hash:row.transaction_hash ?? row.hash, value:units(asset.contract ? row.total?.value : row.value),
+            time:Date.parse(row.timestamp), confirmations:asset.contract
+                ? Number.isSafeInteger(tip) && Number.isSafeInteger(row.block_number) ? tip - row.block_number + 1 : 0
+                : Number(row.confirmations) || 0, required }));
+}
+
+async function utxoTransfers(address, indexer, core, required) {
+    if (!indexer) {
+        const rows = await core.call('listtransactions', ['*', count, 0, true]);
+        return rows.filter(row => row.address === address && ['receive','generate','immature'].includes(row.category) &&
+            Number(row.confirmations) >= 0).map(row => ({ hash:row.txid, value:btcSats(row.amount), time:1000 * (row.blocktime || row.time),
+            confirmations:row.confirmations, required:row.category === 'immature' ? Math.max(required,100) : required }));
+    }
+    const { transactions, txs } = await indexer.get('/api/v2/address/' + encodeURIComponent(address) + '?pageSize=' + count + '&details=txs');
+    if (txs === 0 && !transactions) return [];
+    return transactions.filter(tx => !tx.vin?.some(input => input.addresses?.includes(address))).map(tx => ({
+        hash:tx.txid, value:(tx.vout || []).filter(output => output.addresses?.includes(address)).reduce((sum, output) => sum + units(output.value), 0n),
+        time:1000 * tx.blockTime, confirmations:Number(tx.confirmations) || 0,
+        required:tx.vin?.some(input => input.coinbase) ? Math.max(required,100) : required
+    }));
+}
+
+async function solanaTransfers(asset, address, rpc) {
+    const options = { commitment:'finalized' };
+    const tokenAccounts = asset.contract ? (await rpc.call('getTokenAccountsByOwner', [
+        address, { mint:asset.contract }, { ...options, encoding:'jsonParsed' }
+    ])).value.filter(row => row.account?.data?.parsed?.info?.owner === address).map(row => row.pubkey) : [];
+    const accounts = [address, ...tokenAccounts.slice(0, 4)];
+    const signatures = (await Promise.all(accounts.map(account => rpc.call('getSignaturesForAddress', [account,{ ...options, limit:25 }]))))
+        .flat().filter(row => !row.err).sort((a,b) => b.slot - a.slot);
+    const unique = [...new Set(signatures.map(row => row.signature))].slice(0, 25);
+    const rows = [];
+    for (let offset = 0; offset < unique.length; offset += 5) {
+        rows.push(...await Promise.all(unique.slice(offset, offset + 5).map(async hash => {
+            const tx = await rpc.call('getTransaction', [hash,{ ...options, encoding:'jsonParsed', maxSupportedTransactionVersion:0 }]);
+            if (!tx?.meta || tx.meta.err) return null;
+            let value;
+            if (asset.contract) {
+                const balance = entries => (entries || []).filter(entry => entry.mint === asset.contract &&
+                    (entry.owner === address || (!entry.owner && tokenAccounts.includes(tx.transaction?.message?.accountKeys?.[entry.accountIndex]?.pubkey))))
+                    .reduce((sum, entry) => sum + units(entry.uiTokenAmount?.amount), 0n);
+                value = balance(tx.meta.postTokenBalances) - balance(tx.meta.preTokenBalances);
+            } else {
+                const instructions = [...(tx.transaction?.message?.instructions || []), ...(tx.meta.innerInstructions || []).flatMap(group => group.instructions)];
+                value = instructions.filter(ix => ix.program === 'system' && ix.parsed?.type === 'transfer' &&
+                    ix.parsed.info?.destination === address && ix.parsed.info?.source !== address)
+                    .reduce((sum, ix) => sum + units(ix.parsed.info.lamports), 0n);
+            }
+            return { hash, value, time:1000 * tx.blockTime, confirmations:1, required:1 };
+        })));
+    }
+    return rows.filter(Boolean);
+}
+
+async function tronTransfers(asset, address, rpc) {
+    const query = new URLSearchParams({ only_to:'true', only_confirmed:'true', limit:String(count) });
+    if (asset.contract) query.set('contract_address', asset.contract);
+    const { data } = await rpc.get('/v1/accounts/' + encodeURIComponent(address) + '/transactions' + (asset.contract ? '/trc20' : '') + '?' + query);
+    if (asset.contract) return data.filter(row => row.type === 'Transfer' && row.to === address &&
+        row.from !== address && row.token_info?.address === asset.contract).map(row => ({
+        hash:row.transaction_id, value:units(row.value), time:row.block_timestamp, confirmations:1, required:1
+    }));
+    const destination = tronHex(address);
+    return data.flatMap(row => {
+        if (row.ret?.[0]?.contractRet !== 'SUCCESS') return [];
+        const value = (row.raw_data?.contract || []).filter(contract => contract.type === 'TransferContract')
+            .map(contract => contract.parameter?.value).filter(transfer => sameAddress(transfer?.to_address, destination) &&
+                !sameAddress(transfer?.owner_address, destination)).reduce((sum, transfer) => sum + units(transfer.amount), 0n);
+        return [{ hash:row.txID, value, time:row.block_timestamp, confirmations:1, required:1 }];
+    });
+}
+
+export function walletHistory({ assignedWallet, rpc, bitcoinProvider, bitcoinIndex, bchIndex,
+    solanaRpc, tronRpc, confirmations, bitcoinConfirmations, now = Date.now, fetcher = fetch }) {
+    const cache = new Map();
+    return async (asset, merchant) => {
+        const key = merchant + ':' + asset.id;
+        const cached = cache.get(key);
+        if (cached && cached.expires > now()) return cached.result;
+        if (cache.size >= 250) cache.delete(cache.keys().next().value);
+        const entry = { expires:now() + 30000 };
+        entry.result = (async () => {
+            const address = await assignedWallet(merchant, asset.network);
+            if (!address) return [];
+            const family = networks[asset.network].family;
+            let entries;
+            if (['qie','qietestnet'].includes(asset.network)) entries = await qieTransfers(asset,address,fetcher,confirmations,rpc);
+            else if (family === 'evm') entries = await evmTransfers(asset,address,await rpc(asset.network),confirmations);
+            else if (family === 'utxo') entries = await utxoTransfers(address, asset.network === 'bitcoin' ? bitcoinIndex : bchIndex,
+                asset.network === 'bitcoin' ? bitcoinProvider : null, bitcoinConfirmations);
+            else if (family === 'solana') entries = await solanaTransfers(asset,address,solanaRpc);
+            else if (family === 'tron') entries = await tronTransfers(asset,address,tronRpc);
+            const grouped = new Map();
+            for (const row of entries) {
+                if (typeof row.hash !== 'string' || !validHash.test(row.hash) || row.value <= 0n || !Number.isFinite(row.time) || row.time <= 0 || row.time > now() + 60000) continue;
+                const hash = family === 'solana' ? row.hash : row.hash.toLowerCase();
+                const previous = grouped.get(hash);
+                grouped.set(hash, { ...row, hash, value:row.value + (previous?.value ?? 0n) });
+            }
+            return [...grouped.values()].map(row => ({
+                id:'wallet-' + createHash('sha256').update(row.hash).digest('hex'),
+                transaction_hash:row.hash, amount:row.value.toString(), created_at:new Date(row.time).toISOString(),
+                status:row.confirmations >= row.required ? 'confirmed' : 'confirming'
+            }));
+        })().catch(error => {
+            entry.expires = now() + 6000;
+            throw error;
+        });
+        cache.set(key, entry);
+        return entry.result;
+    };
+}
+
+export async function filterWalletDeposits(db, asset, merchant, deposits) {
+    if (!deposits.length) return [];
+    const hashes = deposits.map(item => item.transaction_hash);
+    const marks = hashes.map(() => '?').join(',');
+    const txHash = asset.network === 'solana' ? 'tx_hash' : 'lower(tx_hash)';
+    const sweepHash = asset.network === 'solana' ? 's.tx_hash' : 'lower(s.tx_hash)';
+    const known = await db.prepare(`
+        SELECT ${sweepHash} AS tx_hash FROM sweeps s JOIN payments p ON p.id=s.payment_id
+            WHERE p.merchant_id=? AND p.network=? AND ${sweepHash} IN (${marks})
+        UNION SELECT ${txHash} FROM withdrawals
+            WHERE merchant_id=? AND network=? AND ${txHash} IN (${marks})
+    `).all(merchant, asset.network, ...hashes, merchant, asset.network, ...hashes);
+    const knownHashes = new Set(known.map(row => row.tx_hash));
+    return deposits.filter(row => !knownHashes.has(row.transaction_hash));
+}

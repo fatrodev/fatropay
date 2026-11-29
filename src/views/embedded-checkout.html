@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <title>Crypto checkout · Fatropay</title>
+    <link rel="stylesheet" href="/embedded-checkout.css">
+    <script src="/amount-format.js"></script>
+    <script type="module" src="/embedded-checkout.js"></script>
+</head>
+<body>
+<p id="preview-notice" hidden>Checkout preview · Payments are disabled</p>
+<main class="checkout-widget">
+    <header>
+        <p id="test-network" hidden>Testnet · Test assets only · Sample USD rate</p>
+        <p id="merchant"></p>
+        <h1 id="title">Crypto checkout</h1>
+        <p id="description"></p>
+        <p id="selected-product" hidden></p>
+        <strong id="total"></strong>
+    </header>
+    <form id="start" hidden>
+        <fieldset id="product-field" hidden>
+            <legend>Choose a product</legend>
+            <div id="products"></div>
+        </fieldset>
+        <label id="reference-field" hidden>Payment reference <input id="reference" maxlength="100" autocomplete="off"></label>
+        <button id="start-button">Continue to payment</button>
+    </form>
+    <form id="choose" hidden>
+        <label for="asset">Token and network</label>
+        <select id="asset" required></select>
+        <p id="quote"></p>
+        <p id="token-availability" hidden>Only one token and network option currently has a quote. You can refresh the options before choosing.</p>
+        <button id="choose-button">Confirm token and amount</button>
+        <button id="refresh-tokens" type="button" class="secondary">Refresh token options</button>
+        <button id="change-product" type="button" class="secondary" hidden>Choose a different product</button>
+    </form>
+    <section id="payment" aria-label="Payment details" hidden>
+        <p id="payment-status" role="status"></p>
+        <div id="instructions" hidden>
+            <p id="amount-due"></p>
+            <p id="network"></p>
+            <p id="deadline"></p>
+            <img id="qr" width="144" height="144" alt="Scan to pay with your crypto wallet">
+            <label for="address">Deposit address</label>
+            <input id="address" readonly>
+            <div class="widget-actions">
+                <button type="button" class="secondary" id="copy">Copy address</button>
+                <button type="button" class="secondary" id="copy-amount">Copy amount</button>
+                <a id="open-wallet" hidden>Open wallet</a>
+            </div>
+        </div>
+    </section>
+    <p id="message" role="status"></p>
+    <a id="hosted" target="_blank" rel="noopener noreferrer" hidden>Open Fatropay checkout in a new tab</a>
+    <footer>Processed by <a href="/" target="_blank" rel="noopener noreferrer">◈ Fatropay</a></footer>
+</main>
+</body>
+</html>

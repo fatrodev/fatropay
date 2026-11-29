@@ -1,0 +1,6 @@
+data/
+test/
+examples/
+.git/
+.env
+.env.*

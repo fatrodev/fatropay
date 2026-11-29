@@ -1,0 +1,56 @@
+:root {color-scheme:dark;background:#0d130e;color:#ecf3e8;font:16px/1.55 system-ui,sans-serif}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body {margin:0;padding:clamp(12px,4vw,52px)}
+.invoice {
+    --surface:var(--brand-surface,#162017);--ink:var(--brand-text,#ecf3e8);
+    --accent:var(--brand-accent,#c9f47b);--accent-text:var(--brand-accent-text,#17230f);
+    --line:color-mix(in srgb,var(--ink) 22%,var(--surface));
+    --muted:color-mix(in srgb,var(--ink) 78%,var(--surface));
+    --panel:color-mix(in srgb,var(--ink) 6%,var(--surface));
+    width:min(940px,100%);margin:auto;background:var(--surface);color:var(--ink);
+    border:1px solid var(--line);border-radius:var(--brand-radius,18px);
+    padding:clamp(18px,5vw,55px);font-family:var(--brand-font,inherit);overflow-wrap:anywhere;
+}
+.invoice[data-theme=light] {--surface:var(--brand-surface,#fff);--ink:var(--brand-text,#152218);color-scheme:light}
+.invoice h1 {font-size:clamp(34px,7vw,66px);line-height:1;margin:.16em 0}
+.invoice h2,.invoice p {margin:0}
+.invoice h2,.invoice-label {font-size:.82rem;font-weight:700}
+.invoice-label,.invoice-parties p,.invoice-header-total span {color:var(--muted)}
+.invoice-header {display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px;padding-bottom:24px;border-bottom:2px solid var(--line);text-align:var(--brand-align,left)}
+.invoice-header-total {align-self:end;padding:10px 14px;background:var(--panel);border-radius:var(--brand-radius,10px)}
+.invoice-header-total strong {display:block;font-size:clamp(21px,4vw,35px);line-height:1.2}
+.invoice-parties {display:grid;gap:14px;grid-template-columns:repeat(3,minmax(0,1fr));padding:22px 0}
+.invoice-parties p,.invoice-summary p {white-space:pre-line}
+.invoice-items {overflow:auto}
+.invoice table {width:100%;min-width:355px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.invoice :is(th,td) {padding:10px;border-bottom:1px solid var(--line);text-align:right;vertical-align:top}
+.invoice :is(th,td):first-child {text-align:left;width:52%}
+.invoice th {background:var(--panel);font-weight:700}
+.invoice-summary {display:grid;grid-template-columns:1fr minmax(180px,270px);gap:18px;margin:20px 0}
+.invoice dl {display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:0}
+.invoice dd {margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.invoice .total-row {margin-top:5px;padding-top:6px;border-top:1px solid var(--line);font-weight:800}
+.invoice-checkout {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px}
+.invoice button {background:var(--accent);color:var(--accent-text);border:0;border-radius:var(--brand-radius,9px);padding:11px 17px;font:inherit;font-weight:800;cursor:pointer}
+.invoice button:disabled {opacity:.65}
+.invoice footer {border-top:1px solid var(--line);margin-top:24px;padding-top:12px;color:var(--muted);font-size:.85rem}
+.invoice footer a {color:inherit;font-weight:700;text-underline-offset:3px}
+#invoice-preview-notice {font-size:.85rem;margin:0 0 12px;color:var(--muted)}
+.invoice[data-layout=grid] :is(.invoice-parties>div,.invoice-summary>div,.invoice-summary dl) {background:var(--panel);padding:14px;border-radius:var(--brand-radius,12px)}
+.invoice[data-layout=grid] .invoice-header {border-bottom:0;background:var(--panel);padding:clamp(13px,3vw,28px);border-radius:var(--brand-radius,12px)}
+@media(min-width:780px) {
+    .invoice[data-layout=split] #invoice-document {display:grid;grid-template-columns:minmax(150px,1fr) minmax(0,2.4fr);gap:16px 24px}
+    .invoice[data-layout=split] .invoice-header {grid-column:1/-1}
+    .invoice[data-layout=split] .invoice-parties {display:flex;flex-direction:column;padding:14px;background:var(--panel)}
+    .invoice[data-layout=split] .invoice-summary {grid-column:2;margin:0}
+    .invoice[data-layout=split] :is(.invoice-checkout,footer,#invoice-preview-notice) {grid-column:1/-1}
+}
+@media(max-width:575px) {.invoice-parties,.invoice-summary {grid-template-columns:1fr}.invoice :is(th,td) {padding:7px}.invoice table {min-width:270px;font-size:.86rem}}
+@media print {
+    :root {background:white;color:#111}
+    body {padding:0}
+    .invoice {width:100%;border:0;--surface:#fff!important;--ink:#111!important}
+    .invoice-checkout {display:none!important}
+    .invoice tr {break-inside:avoid}
+}

@@ -1,0 +1,33 @@
+.support-dialog {width:min(600px,calc(100% - 28px));margin:auto;border:1px solid #425338;border-radius:20px}
+.support-dialog[data-support-admin] {width:min(920px,calc(100% - 28px))}
+.support-dialog .modal-heading {padding-bottom:12px;border-bottom:1px solid var(--line)}
+.support-dialog .support-layout {display:grid;min-width:0;gap:16px}
+.support-dialog[data-support-admin] .support-layout {grid-template-columns:minmax(175px,.8fr) minmax(0,1.8fr)}
+.support-admin-entry {display:flex;justify-content:flex-end;margin-bottom:12px}
+.support-inbox,.support-thread {min-width:0}
+.support-inbox label {display:block;margin-bottom:5px}
+.support-threads {display:grid;gap:6px;max-height:340px;overflow:auto;margin-top:10px}
+.support-threads button {display:grid;text-align:left;gap:4px;min-width:0;background:#202b1c;color:var(--text);border:1px solid var(--line)}
+.support-threads button[aria-pressed="true"] {border-color:#8ead64;color:var(--lime);background:#2a3922}
+.support-threads :is(strong,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.support-threads small {color:var(--muted);font-weight:500}
+.support-thread h3 {margin:0 0 10px;overflow-wrap:anywhere}
+.support-earlier {margin-bottom:8px}
+.support-messages {display:flex;flex-direction:column;gap:8px;min-height:124px;max-height:min(340px,44vh);overflow:auto;overscroll-behavior:contain;padding:10px;background:#111910;border:1px solid var(--line);border-radius:12px}
+.support-messages>p {margin:auto;color:var(--muted);font-size:13px;text-align:center}
+.support-message {align-self:flex-start;max-width:88%;padding:8px 11px;border-radius:11px;background:#25321e;min-width:0}
+.support-message[data-own="true"] {align-self:flex-end;background:#324726}
+.support-message p {margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.support-message small {color:#bdcbb2;font-size:10px}
+.support-dialog .support-compose {gap:7px;margin:10px 0 0}
+.support-compose[hidden],.support-earlier[hidden] {display:none}
+.support-compose textarea {box-sizing:border-box;min-height:70px;width:100%;padding:10px 12px;resize:vertical;border:1px solid var(--line);border-radius:9px;background:#10190d;color:var(--text);font:inherit}
+.support-compose button {justify-self:end}
+.support-status {margin:8px 0 0;font-size:12px;color:var(--lime)}
+.support-status:empty {display:none}
+@media(max-width:650px){
+    .support-dialog[data-support-admin] .support-layout {grid-template-columns:minmax(0,1fr)}
+    .support-threads {max-height:134px}
+    .support-messages {max-height:32vh}
+    .support-compose textarea {font-size:16px}
+}

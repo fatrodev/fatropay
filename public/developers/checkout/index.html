@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Custom Checkout API · Fatropay Developers</title>
+    <meta name="description" content="Build a crypto checkout on your own site with Fatropay's payment and USD checkout APIs.">
+    <link rel="canonical" href="https://fatropay.app/developers/checkout">
+    <link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96">
+    <link rel="stylesheet" href="/site.css">
+    <link rel="stylesheet" href="/developers/checkout/guide.css">
+    <link rel="stylesheet" href="/mobile.css">
+  </head>
+<body>
+<header class="guide-header">
+    <a class="brand" href="/">◈ fatropay</a>
+    <a href="/login">Merchant sign in</a>
+</header>
+<div class="guide-layout">
+    <nav aria-label="On this page" class="guide-navigation">
+        <a href="#builder">AI checkout builder</a>
+        <a href="#setup">API setup</a>
+        <a href="#reference">API reference</a>
+        <a href="#create">Create a checkout</a>
+        <a href="#select">Choose a token</a>
+        <a href="#render">Render payment instructions</a>
+        <a href="#status">Track payment status</a>
+        <a href="#webhooks">Verify webhooks</a>
+        <a href="#errors">Handle errors</a>
+    </nav>
+    <main class="guide-content">
+        <h1>Build your own checkout</h1>
+        <p>Host the page on your site and design it with your own components. Your server creates the checkout through Fatropay. The browser uses checkout-specific URLs to select a token, show payment instructions, and check the result.</p>
+
+        <section id="builder">
+            <h2>Share a checkout link or embed it</h2>
+            <p>In your Fatropay dashboard, open <strong>Build with AI</strong>. Describe the page and review the draft. Set the USD price, enable at least two different tokens, and review the payment copy before publishing.</p>
+            <p>Describe a layout, palette, font style, and corner style, or attach a screenshot of your website. Review the preview in chat and tell the AI what to change. Ask it to match your website’s styles when embedded. For exact colors, set the CSS properties <code>--fatropay-surface</code>, <code>--fatropay-text</code>, and <code>--fatropay-accent</code> on your page or checkout container. The hosted link uses the saved design.</p>
+            <p>For a product picker, try <q>Let customers pick a $25 workshop or a $60 private lesson, then choose whether to pay with ETH or USDC.</q> The draft creates an editable catalog. Reply with any missing prices, then publish the preview. A customer chooses a product and then selects a token and network. Fatropay waits for that selection before creating a payment address. Fatropay uses the published price and adds the selected product to the payment reference.</p>
+            <p>Say <strong>use a hosted link</strong> in chat, publish the design, and copy the link to share it. For a page on your own website, follow the embed steps below.</p>
+            <ol>
+                <li>Tell the AI your framework and the exact HTTPS origin your page uses, such as <code>https://shop.example</code>, then click <strong>Connect website</strong>.</li>
+                <li>Add the DNS TXT record shown in the builder and select <strong>Verify website</strong>. Keep the verification value in the record as shown.</li>
+                <li>Publish, then paste the generated script into the page’s <code>&lt;head&gt;</code>. The checkout appears even if the page body is blank. To choose its location, add <code>&lt;div data-fatropay-checkout&gt;&lt;/div&gt;</code> to the body.</li>
+            </ol>
+            <p><a href="/developers/checkout/install.html">See installation examples for HTML, PHP, JavaScript, Next.js, React, Vue, and WordPress.</a></p>
+            <p>This embed uses a public site ID. If your site sets a Content Security Policy, allow Fatropay in its <code>script-src</code> and <code>frame-src</code>. Publish future edits from the dashboard. Use the custom API below for per-order totals or a checkout rendered entirely by your own code.</p>
+        </section>
+
+        <section id="setup">
+            <h2>Setup</h2>
+            <ol>
+                <li>Generate a merchant API key in <strong>More → Developer settings</strong> in your wallet. Store it as <code>FATROPAY_API_KEY</code> in your backend environment.</li>
+                <li>Discover supported asset IDs with <code>GET /api/v1/assets</code> and check enabled networks and fresh market prices with <code>GET /api/v1/quotes</code>. Both require your API key.</li>
+                <li>Choose a fixed crypto amount or a USD-priced checkout. Both flows use the same payment-instructions endpoint after a deposit address is created.</li>
+            </ol>
+            <p><strong>API origin</strong> <code>https://fatropay.app</code>. Returned URL fields are relative to that origin. The hosted <code>checkout_url</code> is available as a fallback. Use <code>checkout_api</code> for your custom design.</p>
+        </section>
+
+        <section id="reference">
+            <h2>API reference</h2>
+            <div class="guide-table"><table>
+                <thead><tr><th scope="col">Method and path</th><th scope="col">Caller</th><th scope="col">Result</th></tr></thead>
+                <tbody>
+                    <tr><td><code>GET /api/v1/assets</code></td><td>Merchant server</td><td>Asset registry, network IDs, and precision.</td></tr>
+                    <tr><td><code>GET /api/v1/quotes</code></td><td>Merchant server</td><td>Enabled networks and available USD market prices.</td></tr>
+                    <tr><td><code>POST /api/v1/payments</code></td><td>Merchant server</td><td>Fixed-amount payment, hosted link, and public payment API URLs.</td></tr>
+                    <tr><td><code>GET /api/v1/payments/{id}</code></td><td>Merchant server</td><td>Payment status and merchant settlement details.</td></tr>
+                    <tr><td><code>POST /api/v1/checkout-sessions</code></td><td>Merchant server</td><td>USD checkout session, hosted link, and public session API URLs.</td></tr>
+                    <tr><td><code>GET /api/v1/checkout-sessions/{id}</code></td><td>Merchant server</td><td>USD session, selected quote, and associated payment.</td></tr>
+                    <tr><td><code>GET /api/usd-checkout/{token}</code></td><td>Customer page</td><td>Session details, available quotes, or the selected payment API URLs.</td></tr>
+                    <tr><td><code>POST /api/usd-checkout/{token}/select</code></td><td>Customer page</td><td>Locks the accepted quote and returns the payment’s public API URLs.</td></tr>
+                    <tr><td><code>GET /api/checkout/{token}</code></td><td>Customer page</td><td>Payment instructions, remaining amount, and blockchain status.</td></tr>
+                    <tr><td><code>GET /api/checkout/{token}/qr.svg</code></td><td>Customer page</td><td>Payment QR image while the invoice accepts payment.</td></tr>
+                </tbody>
+            </table></div>
+            <p>Merchant server requests use <code>Authorization: Bearer YOUR_MERCHANT_API_KEY</code>. Create requests also use <code>Idempotency-Key</code> and return <code>201</code> for a new checkout or <code>200</code> for a retry. Customer page requests use the returned tokenized URLs without the merchant key.</p>
+        </section>
+
+        <section id="create">
+            <h2>Create a checkout on your server</h2>
+            <p>Look up the order from your database and calculate its price server-side. Reuse one <code>Idempotency-Key</code> for retries of the same order and checkout configuration. Store the returned ID with your order. A retry returns the original checkout and deadline.</p>
+            <h3>Fixed crypto amount</h3>
+            <p>Send the precise token amount as a decimal string. Supply the asset ID, such as <code>ethereum:USDC</code>, to select the token and network unambiguously.</p>
+<pre><code>curl https://fatropay.app/api/v1/payments \
+  -H "Authorization: Bearer $FATROPAY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-1042-fixed' \
+  -d '{"asset_id":"ethereum:USDC","amount":"60.00","reference":"order-1042"}'</code></pre>
+            <p>The response includes the payment <code>id</code>, <code>expires_at</code>, <code>checkout_url</code>, and <code>checkout_api.status_url</code> and <code>checkout_api.qr_url</code>. Send the <code>checkout_api</code> object to your customer’s browser.</p>
+<pre><code>{
+  "id": "PAYMENT_ID",
+  "reference": "order-1042",
+  "amount": "60.0",
+  "asset_id": "ethereum:USDC",
+  "checkout_url": "/pay/PAYMENT_TOKEN",
+  "checkout_api": {
+    "status_url": "/api/checkout/PAYMENT_TOKEN",
+    "qr_url": "/api/checkout/PAYMENT_TOKEN/qr.svg"
+  }
+}</code></pre>
+
+            <h3>USD amount with customer token selection</h3>
+            <p>Send integer cents from <code>100</code> to <code>100000000</code> and a list of allowed asset IDs. Set <code>checkout_origin</code> to your checkout page’s exact origin for direct browser access. Use the scheme, hostname, and port without a page path. HTTPS is required except for loopback HTTP during local development. If your backend proxies the public checkout requests, you can omit this setting.</p>
+<pre><code>curl https://fatropay.app/api/v1/checkout-sessions \
+  -H "Authorization: Bearer $FATROPAY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: order-1042-usd' \
+  -d '{
+    "usd_cents": 6000,
+    "reference": "order-1042",
+    "allowed_asset_ids": ["bsc:BNB", "ethereum:USDC"],
+    "checkout_origin": "https://shop.example"
+  }'</code></pre>
+            <p>Store the returned session <code>id</code> and give your page <code>checkout_api.session_url</code> and <code>checkout_api.select_url</code>. You can retrieve the resulting payment and locked quote from <code>GET /api/v1/checkout-sessions/{id}</code> using your API key. The USD amount is a pricing reference. The actual payment and settlement use the selected crypto asset.</p>
+<pre><code>{
+  "id": "CHECKOUT_SESSION_ID",
+  "usd_cents": 6000,
+  "checkout_origin": "https://shop.example",
+  "checkout_url": "/checkout/SESSION_TOKEN",
+  "checkout_api": {
+    "session_url": "/api/usd-checkout/SESSION_TOKEN",
+    "select_url": "/api/usd-checkout/SESSION_TOKEN/select"
+  },
+  "payment": null
+}</code></pre>
+            <p>These responses show the key fields only. Replace the uppercase placeholders with values returned by Fatropay. A USD session token identifies the token selection session. After selection, use the different payment token returned in the payment URLs.</p>
+        </section>
+
+        <section id="select">
+            <h2>Show token choices and confirm the selection</h2>
+            <p>Read the session URL without an API key. Display its total, deadline, and each entry in <code>assets</code>, including <code>symbol</code>, <code>network_name</code>, and <code>amount</code>. Submit the selected <code>id</code> and its exact <code>price_units</code> string only after the customer reviews the quote.</p>
+<pre><code>const origin = 'https://fatropay.app';
+const url = path =&gt; new URL(path, origin);
+
+async function checkoutFetch(path, options = {}) {
+    const response = await fetch(url(path), { ...options, credentials: 'omit' });
+    const data = await response.json();
+    if (!response.ok) {
+        throw Object.assign(new Error(data.error || 'Checkout unavailable'), {
+            status: response.status
+        });
+    }
+    return data;
+}
+
+const session = await checkoutFetch(checkoutApi.session_url);
+// Show session.assets in your design. If session.checkout_api already exists,
+// use it to resume the payment instructions.
+
+async function selectToken(choice) {
+    return checkoutFetch(checkoutApi.select_url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_id: choice.id, price_units: choice.price_units })
+    });
+}
+// On confirmation, use (await selectToken(choice)).checkout_api.</code></pre>
+            <p>If the quote changes, reload the session and ask the customer to confirm the updated amount. The selected asset and price become immutable when accepted. Reloading the checkout can resume that selection. The original deadline stays in effect.</p>
+        </section>
+
+        <section id="render">
+            <h2>Render payment instructions</h2>
+            <p>Read <code>checkout_api.status_url</code> without credentials. Use the returned values so your page reflects partial payments, expiry, and provider availability.</p>
+            <div class="guide-table"><table>
+                <thead><tr><th scope="col">Response fields</th><th scope="col">How to use them</th></tr></thead>
+                <tbody>
+                    <tr><td><code>amount</code>, <code>amount_due</code>, <code>currency</code></td><td>Show the original request and copy the remaining amount using its exact decimal string.</td></tr>
+                    <tr><td><code>network_name</code>, <code>address</code>, <code>token_contract</code></td><td>Show the network and full deposit address. A ticker can be shared by assets on different networks.</td></tr>
+                    <tr><td><code>expires_at</code>, <code>server_time</code>, <code>can_pay</code></td><td>Base the countdown on server time. Hide copy, QR, and pay controls when <code>can_pay</code> is false.</td></tr>
+                    <tr><td><code>payment_uri</code></td><td>Offer an open-in-wallet link if this field has a value.</td></tr>
+                    <tr><td><code>received_amount</code>, <code>confirmed_received_amount</code>, <code>verification_available</code></td><td>Show progress and distinguish an unavailable network check from a confirmed payment.</td></tr>
+                </tbody>
+            </table></div>
+            <p>Use <code>checkout_api.qr_url</code> as the source for an image. Fetch a fresh QR image when <code>amount_due</code> changes. The QR endpoint returns <code>410</code> once the invoice stops accepting payment instructions. Treat tokenized URLs like shareable invoice links and keep them out of public listings and analytics.</p>
+        </section>
+
+        <section id="status">
+            <h2>Track payment status</h2>
+            <p>Poll the payment status URL about every ten seconds while the customer is waiting. Back off on network errors or rate limits. Render text using your framework’s escaped text bindings or <code>textContent</code>.</p>
+            <div class="guide-table"><table>
+                <thead><tr><th scope="col">Status</th><th scope="col">Customer experience</th></tr></thead>
+                <tbody>
+                    <tr><td><code>pending</code>, <code>partial</code></td><td>Show the remaining amount and payment controls when <code>can_pay</code> is true.</td></tr>
+                    <tr><td><code>confirming</code></td><td>Funds were observed. Show that network confirmations are pending.</td></tr>
+                    <tr><td><code>paid</code></td><td>Display confirmed receipt. Merchant settlement is tracked separately.</td></tr>
+                    <tr><td><code>expired</code></td><td>Remove payment instructions and offer a new checkout through your backend.</td></tr>
+                    <tr><td><code>late_confirming</code>, <code>late_payment</code></td><td>Show that the funds were observed after expiry and route the order to merchant review.</td></tr>
+                </tbody>
+            </table></div>
+        </section>
+
+        <section id="webhooks">
+            <h2>Verify payment on your backend</h2>
+            <p>Configure a public HTTPS endpoint under <strong>More → Webhooks</strong>. Use the signed <code>payment.confirmed</code> event for fulfillment. Match the payment ID, reference, exact expected amount, asset, and network to your stored order. Review <code>payment.late_confirmed</code> separately. Use <code>settlement.confirmed</code> for reconciliation of funds received in your assigned wallet.</p>
+            <p>Read <code>X-Fatropay-Signature</code> as <code>t=UNIX_SECONDS,v1=HEX_HMAC_SHA256</code>. Compute HMAC-SHA256 over the timestamp, a period, and the exact raw request body using the literal webhook signing secret. Compare signatures in constant time and reject timestamps more than five minutes from server time. Preserve the raw body before any JSON parser.</p>
+<pre><code>import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verify(rawBody, header, secret) {
+    const fields = /^t=(\d+),v1=([0-9a-f]{64})$/.exec(header || '');
+    if (!fields || !secret) return false;
+    const [, timestamp, signature] = fields;
+    if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) &gt; 300) return false;
+    const expected = createHmac('sha256', secret)
+        .update(timestamp + '.').update(rawBody).digest();
+    return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+}</code></pre>
+            <p>Verify the signature before parsing JSON. Persist the event and deduplicate by its <code>id</code> before responding <code>2xx</code>. Deliveries can repeat or arrive out of order. Keep your order state monotonic so a later-delivered expiry cannot reverse an already-confirmed order. Browser polling and redirects are for display, while webhook verification and authenticated payment lookups are for fulfillment.</p>
+        </section>
+
+        <section id="errors">
+            <h2>Handle errors and retries</h2>
+            <div class="guide-table"><table>
+                <thead><tr><th scope="col">HTTP status</th><th scope="col">Integration behavior</th></tr></thead>
+                <tbody>
+                    <tr><td>400 / 415</td><td>Correct the request fields or send JSON for token selection.</td></tr>
+                    <tr><td>401</td><td>Check the server’s merchant API key.</td></tr>
+                    <tr><td>403</td><td>Check the browser’s exact origin against the session’s <code>checkout_origin</code>. Browser selection sends a CORS preflight before posting JSON.</td></tr>
+                    <tr><td>404</td><td>Verify that the session or payment URL is valid and, for authenticated requests, belongs to the merchant.</td></tr>
+                    <tr><td>409</td><td>For a quote conflict, reload and review the current quote. For a create conflict, use the original request on retry or create a new order attempt with a fresh idempotency key.</td></tr>
+                    <tr><td>410</td><td>The requested payment action has expired or the invoice no longer accepts payment instructions.</td></tr>
+                    <tr><td>429 / 503</td><td>Back off. Retry server-side creates with the original idempotency key.</td></tr>
+                </tbody>
+            </table></div>
+        </section>
+    </main>
+</div>
+</body>
+</html>

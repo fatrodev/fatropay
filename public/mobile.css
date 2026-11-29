@@ -1,0 +1,11 @@
+@media (max-width: 760px), (any-pointer: coarse) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+
+  /* Safari zooms on focus when a form control's computed font is below 16px. */
+  :is(input, textarea, select, [contenteditable="true"]) {
+    font-size: max(16px, 1em) !important;
+  }
+}

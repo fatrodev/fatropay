@@ -1,0 +1,184 @@
+import { Interface, ZeroAddress, formatUnits, getAddress, toQuantity } from 'ethers';
+import { amountUnits } from './assets.js';
+import { failure } from './chain-utils.js';
+import { networks } from './networks.js';
+
+const classicRouter = getAddress('0x111111125421ca6dc452d289314280a0f8842a65');
+const native = getAddress('0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
+const classicChains = new Set([1,56,137,43114]);
+const thorBase = 'https://gateway.liquify.com/chain/thorchain_api/thorchain';
+const thorAssets = {
+    'ethereum:ETH': {chain:'ETH', asset:'ETH.ETH', alias:'e', router:'0xd37bbe5744d730a1d98d8dc97c42f0ca46ad7146'},
+    'bsc:BNB': {chain:'BSC', asset:'BSC.BNB', alias:'s', router:'0xb30ec53f98ff5947ede720d32ac2da7e52a5f56b'},
+    'avalanche:AVAX': {chain:'AVAX', asset:'AVAX.AVAX', alias:'a', router:'0x00dc6100103bc402d490aee3f9a5560cbd91f1d4'},
+    'bitcoin:BTC': {chain:'BTC', asset:'BTC.BTC', alias:'b'},
+    'solana:SOL': {chain:'SOL', asset:'SOL.SOL', alias:'o'},
+    'bitcoincash:BCH': {chain:'BCH', asset:'BCH.BCH', alias:'c'},
+    'tron:TRX': {chain:'TRON', asset:'TRON.TRX', alias:'tr'},
+    'ethereum:USDC': {chain:'ETH', asset:'ETH.USDC-0XA0B86991C6218B36C1D19D4A2E9EB0CE3606EB48', alias:'ETH.USDC'},
+    'ethereum:USDT': {chain:'ETH', asset:'ETH.USDT-0XDAC17F958D2EE523A2206206994597C13D831EC7', alias:'ETH.USDT'}
+};
+const calls = new Interface([
+    'function depositWithExpiry(address vault,address asset,uint256 amount,string memo,uint256 expiration) payable',
+    'function swap(address executor,(address srcToken,address dstToken,address srcReceiver,address dstReceiver,uint256 amount,uint256 minReturnAmount,uint256 flags) desc,bytes data) payable',
+    'function allowance(address owner,address spender) view returns (uint256)',
+    'function approve(address spender,uint256 amount) returns (bool)'
+]);
+const positive = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n**256n;
+const thorAsset = asset => {
+    const mapped = thorAssets[asset.id];
+    if (!mapped || (asset.contract && mapped.asset.split('-')[1] !== asset.contract.toUpperCase())) return null;
+    return mapped;
+};
+const bps = 100;
+const sameAddress = (a,b) => typeof a === 'string' && a.toLowerCase() === b?.toLowerCase();
+
+export function installWalletSwaps(app, {requireSession, authorizeTransaction, enabled, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now, fetcher = fetch}) {
+    const path = '/api/v1/wallet-swaps';
+    const catalog = enabled ? assets.filter(asset => classicChains.has(asset.chain_id) || Object.hasOwn(thorAssets,asset.id)) : [];
+
+    function providerFor(from,to) {
+        if (from.id === to.id) return null;
+        if (oneInchApiKey && from.chain_id === to.chain_id && classicChains.has(from.chain_id)) return '1inch';
+        if (thorchainEnabled && from.network !== to.network && thorAsset(from) && thorAssets[from.network + ':' + from.native_symbol]?.router &&
+            thorAsset(to) && chainEnabled(to.network)) return 'THORChain';
+        return null;
+    }
+
+    async function request(url,provider,params,headers) {
+        try {
+            const response = await fetcher(url + (params ? '?' + new URLSearchParams(params) : ''), {
+                headers, redirect:'error', signal:AbortSignal.timeout(7000)
+            });
+            if ([400,404,409,422].includes(response.status)) throw failure(409,provider + ' has no live route for this pair and amount.');
+            if (!response.ok) throw Error();
+            const data = await response.json();
+            if (!data || typeof data !== 'object') throw Error();
+            return data;
+        } catch (error) {
+            if (error.status === 409) throw error;
+            throw failure(503,provider + ' quotes are unavailable. Try again shortly.');
+        }
+    }
+
+    async function thorQuote(req,from,to,wallet,amount) {
+        const source = thorAssets[from.id], target = thorAssets[to.id];
+        const router = getAddress(thorAssets[from.network + ':' + from.native_symbol].router);
+        const scale = 10n ** BigInt(from.decimals);
+        const scaledAmount = amount * 100000000n;
+        if (scaledAmount % scale) throw failure(400,'THORChain amounts can have up to eight decimal places.');
+        const normalized = scaledAmount / scale;
+        const destination = (await accountFor(req.merchant.id,to.network)).address;
+        // The memo uses a colon separator, so CashAddr must omit its network prefix.
+        const memoAddress = to.network === 'bitcoincash' ? destination?.replace(/^bitcoincash:/i,'') : destination;
+        if (!/^[a-zA-Z0-9]{10,90}$/.test(memoAddress || '')) throw failure(503,'Your destination wallet is unavailable.');
+        const [quote,inbound] = await Promise.all([
+            request(thorBase + '/quote/swap','THORChain',{
+                from_asset:source.asset, to_asset:target.asset, amount:String(normalized),
+                destination:memoAddress, refund_address:wallet, tolerance_bps:String(bps)
+            }),
+            request(thorBase + '/inbound_addresses','THORChain')
+        ]);
+        const entry = Array.isArray(inbound) && inbound.find(item => item.chain === source.chain);
+        const outbound = Array.isArray(inbound) && inbound.find(item => item.chain === target.chain);
+        const active = item => item && item.halted === false && !item.global_trading_paused && !item.chain_trading_paused;
+        if (!active(entry) || !active(outbound)) throw failure(409,'THORChain trading is paused on this route.');
+        if (!sameAddress(entry.router,router) || !sameAddress(quote.router,router) ||
+            !/^0x[0-9a-f]{40}$/i.test(entry.address || '') || sameAddress(entry.address,ZeroAddress) ||
+            !sameAddress(quote.inbound_address,entry.address)) throw failure(503,'THORChain could not verify the live deposit address.');
+        if (!positive(quote.expected_amount_out) || !positive(quote.recommended_min_amount_in) ||
+            !Number.isSafeInteger(quote.expiry) || quote.expiry * 1000 <= now() + 15000 ||
+            typeof quote.memo !== 'string' || quote.memo.length > 250) throw failure(503,'THORChain returned an invalid quote.');
+        if (normalized < BigInt(quote.recommended_min_amount_in))
+            throw failure(409,'THORChain minimum for this route is ' + formatUnits(quote.recommended_min_amount_in,8) + ' ' + from.symbol + '.');
+
+        const [action,asset,addresses,limit,...extra] = quote.memo.split(':');
+        const [recipient,refund,...more] = (addresses || '').split('/');
+        const [minimum,interval,quantity,...streamExtra] = (limit || '').split('/');
+        const recipientMatches = to.chain_id ? sameAddress(recipient,memoAddress) : recipient === memoAddress;
+        const expected = BigInt(quote.expected_amount_out);
+        if (action !== '=' || !asset || ![target.asset,target.alias].includes(asset) || !recipientMatches ||
+            !sameAddress(refund,wallet) || more.length || extra.length || streamExtra.length ||
+            [interval,quantity].some(value => value !== undefined && !/^\d{1,9}$/.test(value)) ||
+            !positive(minimum) || BigInt(minimum) < expected * BigInt(10000 - bps) / 10000n)
+            throw failure(503,'THORChain could not verify the payout and swap limit.');
+        const expiry = Math.min(quote.expiry,Math.floor(now() / 1000) + 180);
+        const memo = ['=',to.contract ? target.asset : asset,addresses,limit].join(':');
+        return {
+            destination, estimated:formatUnits(expected,8), minimum:formatUnits(minimum,8),
+            expires_at:expiry * 1000, approval:tokenApproval(from,wallet,router,amount),
+            tx:{from:wallet,to:router,value:toQuantity(from.contract ? 0n : amount),
+                data:calls.encodeFunctionData('depositWithExpiry',[entry.address.toLowerCase(),from.contract || ZeroAddress,amount,memo,expiry])}
+        };
+    }
+
+    function tokenApproval(asset,wallet,router,amount) {
+        if (!asset.contract) return null;
+        return {
+            allowance:{to:asset.contract,data:calls.encodeFunctionData('allowance',[wallet,router])},
+            tx:{from:wallet,to:asset.contract,data:calls.encodeFunctionData('approve',[router,amount])}
+        };
+    }
+
+    async function classicQuote(from,to,wallet,amount) {
+        const url = 'https://api.1inch.com/swap/v6.1/' + from.chain_id;
+        const headers = {Authorization:'Bearer ' + oneInchApiKey};
+        const params = {src:from.contract || native,dst:to.contract || native,amount:String(amount)};
+        const quote = await request(url + '/quote','1inch',params,headers);
+        if (!positive(quote.dstAmount)) throw failure(503,'1inch returned an invalid quote.');
+        const floor = BigInt(quote.dstAmount) * BigInt(10000 - bps) / 10000n;
+        if (floor <= 0n) throw failure(409,'This amount is below the minimum transferable amount.');
+        const swap = await request(url + '/swap','1inch',{
+            ...params,from:wallet,receiver:wallet,minReturn:String(floor),disableEstimate:'true'
+        },headers);
+        const value = from.contract ? 0n : amount;
+        let minimum;
+        try {
+            const tx = swap.tx;
+            if (!sameAddress(tx.from,wallet) || !sameAddress(tx.to,classicRouter) || BigInt(tx.value) !== value ||
+                !positive(swap.dstAmount) || typeof tx.data !== 'string' || tx.data.length > 30000) throw Error();
+            const [executor,desc] = calls.decodeFunctionData('swap',tx.data);
+            if (executor === ZeroAddress || !sameAddress(desc.srcToken,params.src) || !sameAddress(desc.dstToken,params.dst) ||
+                (desc.dstReceiver !== wallet && desc.dstReceiver !== ZeroAddress) ||
+                (from.contract && desc.srcReceiver !== executor && desc.srcReceiver !== classicRouter) ||
+                desc.amount !== amount || desc.flags !== 0n || desc.minReturnAmount < floor ||
+                desc.minReturnAmount > BigInt(swap.dstAmount)) throw Error();
+            minimum = desc.minReturnAmount;
+        } catch {
+            throw failure(409,'1inch did not return a supported, verifiable route for this pair and amount.');
+        }
+        return {
+            destination:wallet, estimated:formatUnits(swap.dstAmount,to.decimals), minimum:formatUnits(minimum,to.decimals),
+            expires_at:now() + 60000, approval:tokenApproval(from,wallet,classicRouter,amount),
+            tx:{from:wallet,to:classicRouter,value:toQuantity(value),data:swap.tx.data}
+        };
+    }
+
+    app.get(path,requireSession,(_req,res) => {
+        const routes = catalog.flatMap(from => catalog.flatMap(to => {
+            const provider = providerFor(from,to);
+            return provider ? [{from:from.id,to:to.id,provider}] : [];
+        }));
+        const tokens = Object.fromEntries(catalog.map(asset => [asset.id,{
+            chain_id:asset.chain_id, address:asset.contract, decimals:asset.decimals
+        }]));
+        res.set('Cache-Control','no-store').json({routes,tokens});
+    });
+
+    app.post(path + '/quote',requireSession,async (req,res) => {
+        await authorizeTransaction(req);
+        const from = catalog.find(asset => asset.id === req.body.from), to = catalog.find(asset => asset.id === req.body.to);
+        const provider = from && to && providerFor(from,to);
+        if (!provider) throw failure(409,'No connected wallet route is configured for this pair.');
+        let wallet;
+        try { wallet = getAddress(req.body.wallet); } catch {}
+        if (!wallet || wallet === ZeroAddress) throw failure(400,'Connect a valid EVM wallet.');
+        const amount = amountUnits(req.body.amount,from);
+        const quote = provider === 'THORChain' ? await thorQuote(req,from,to,wallet,amount) : await classicQuote(from,to,wallet,amount);
+        res.set('Cache-Control','no-store').json({
+            ...quote, provider, chain_id:from.chain_id, cross_chain:provider === 'THORChain',
+            explorer:networks[from.network].explorer.replace(/address\/$/,'tx/'),
+            amount:formatUnits(amount,from.decimals), amount_units:String(amount), slippage_bps:bps
+        });
+    });
+}

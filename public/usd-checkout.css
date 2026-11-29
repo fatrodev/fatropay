@@ -1,0 +1,30 @@
+/* Share the hosted payment page's palette, typography, header and card. */
+.usd-checkout .payment-summary{padding-bottom:20px}
+.usd-total{font-family:'Space Grotesk',sans-serif;font-size:clamp(36px,8vw,52px);font-weight:600;letter-spacing:-2px;margin:24px 0 16px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.usd-checkout select{display:block;width:100%;min-width:0;background:#10170f;border:1px solid #394c2c;border-radius:8px;color:#e9f5df;padding:15px 12px;font:inherit;font-size:14px;color-scheme:dark;cursor:pointer}
+.usd-checkout select:disabled{opacity:.6;cursor:wait}
+.quote-summary{margin-top:20px;padding:18px;background:#252e20;border:1px solid #40532f;border-radius:12px}
+.quote-summary .eyebrow{font-size:9px;letter-spacing:2px}
+#quote{font-family:'Space Grotesk',sans-serif;font-size:20px;line-height:1.5;margin:10px 0 0;overflow-wrap:anywhere}
+.usd-note{font-size:11px;line-height:1.7;margin:16px 0 20px}
+#continue,#retry{width:100%;display:flex;align-items:center;justify-content:center;gap:18px;min-height:46px}
+#continue:hover:not(:disabled),#retry:hover:not(:disabled){background:#e0ff95}
+#error{color:#ffb1a2;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+#error:empty{display:none}
+#retry{margin:16px 0 24px}
+.usd-checkout footer{margin-top:26px}
+.usd-checkout select:focus-visible{outline:2px solid #d8fc71;outline-offset:4px}
+@media(max-width:500px){.usd-checkout .checkout-top{gap:10px;font-size:11px}#quote{font-size:18px}.usd-total{letter-spacing:-1px}}
+@media(max-width:600px){
+  .usd-checkout .payment-summary{padding:12px 0}
+  .usd-checkout .payment-summary>.muted{margin:8px 0;font-size:12px;line-height:1.5}
+  .usd-total{font-size:36px;margin:14px 0 10px}
+  .usd-checkout select{font-size:16px;padding:12px;min-height:44px}
+  .quote-summary{margin-top:12px;padding:12px}#quote{font-size:17px;margin-top:6px;line-height:1.4}
+  .usd-note{font-size:10px;line-height:1.5;margin:12px 0}
+  .usd-checkout footer{margin-top:16px}
+  #error{font-size:12px;margin:10px 0}
+}
+@media(max-width:600px) and (max-height:700px){
+  .usd-checkout .payment-summary{padding:8px 0}.usd-total{margin:10px 0;font-size:32px}.usd-checkout footer{margin-top:12px}
+}

@@ -1,0 +1,33 @@
+.company-header {display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:82px;border-bottom:1px solid var(--line)}
+.company-header nav {display:flex;flex-wrap:wrap;gap:clamp(12px,3vw,30px);font-size:14px}
+.company-header [aria-current] {color:var(--lime)}
+.company-hero {padding:clamp(24px,5vw,64px) 0;max-width:840px}
+.company-hero h1 {font-size:clamp(38px,7vw,76px);letter-spacing:-.05em;margin:0 0 16px}
+.company-hero .intro {font-size:clamp(17px,2vw,22px);margin:0}
+.company-actions {display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin-top:20px}
+.company-actions > a:not(.button) {color:var(--lime);text-underline-offset:4px}
+.company-hero .muted {color:var(--muted);font-size:14px;margin-bottom:0}
+.company-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.company-grid section {background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:clamp(16px,3vw,28px)}
+.company-grid h2,.company-mission h2,.paper-body h2 {font-size:clamp(21px,3vw,32px);line-height:1.15;letter-spacing:-.035em;margin:0 0 14px}
+.company-grid p,.company-mission p,.paper-body p {color:var(--muted);line-height:1.75}
+.company-grid p {margin:0}
+.company-mission {margin:44px 0;max-width:725px}
+.paper-layout {display:grid;grid-template-columns:210px minmax(0,760px);gap:clamp(20px,5vw,64px);padding-bottom:40px}
+.paper-nav {display:grid;gap:10px;align-self:start;position:sticky;top:24px;font-size:14px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.paper-nav a:hover,.paper-body a {color:var(--lime);text-decoration:underline;text-underline-offset:4px}
+.paper-body section {border-top:1px solid var(--line);padding:24px 0 14px;scroll-margin-top:16px}
+.paper-table {overflow:auto}
+.paper-table table {border-collapse:collapse;width:100%;min-width:460px;text-align:left;font-size:14px}
+.paper-table :is(td,th) {padding:10px;border-bottom:1px solid var(--line)}
+.paper-table th {background:var(--panel)}
+.paper-table caption {color:var(--muted);text-align:left;padding:0 0 10px}
+.paper-body ol {display:grid;gap:8px;padding-inline-start:22px;color:var(--muted);line-height:1.6}
+@media(max-width:720px) {
+    .company-page .wrap {width:calc(100% - 32px)}
+    .company-header {min-height:68px}
+    .company-header .brand {font-size:24px}
+    .company-header nav {font-size:13px}
+    .company-grid,.paper-layout {grid-template-columns:minmax(0,1fr)}
+    .paper-nav {position:static;grid-template-columns:repeat(2,minmax(0,1fr))}
+}

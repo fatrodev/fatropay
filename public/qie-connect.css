@@ -1,0 +1,18 @@
+.qie-mobile-dialog {
+    width:min(440px,calc(100% - 24px));max-height:calc(100dvh - 24px);
+    padding:20px;border:1px solid #425338;border-radius:18px;background:#182016;color:#eff2e9;
+}
+.qie-mobile-dialog::backdrop {background:#080d08bf}
+.qie-mobile-dialog header {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.qie-mobile-dialog header h2 {margin:0;font-size:20px}
+.qie-mobile-dialog [hidden] {display:none!important}
+#qie-mobile-qr {display:grid;place-items:center}
+#qie-mobile-qr svg {width:min(205px,100%);border-radius:10px}
+#qie-mobile-status {color:#b9c6b1}
+.qie-mobile-actions {display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.qie-mobile-actions a,.qie-mobile-dialog button {
+    padding:9px 12px;border:1px solid #526744;border-radius:8px;background:#293923;color:#d6fa78;font:inherit;text-decoration:none
+}
+.qie-mobile-dialog:not([open]) {display:none}
+.qie-mobile-dialog[open] {position:fixed;inset:0;margin:auto;z-index:20}
+#qie-mobile-uri {width:100%;box-sizing:border-box;margin-top:8px}

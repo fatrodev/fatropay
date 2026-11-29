@@ -1,0 +1,36 @@
+.merchant-dashboard #swap-modal {
+    width:min(510px,calc(100% - 24px));
+    height:fit-content;
+    max-height:calc(100dvh - 24px);
+}
+.swap-layout {padding-top:4px}
+#swap-modal .swap-form {position:relative;gap:10px;margin:0}
+.swap-asset-panel {
+    min-width:0;padding:13px 14px 15px;border:1px solid var(--line);
+    border-radius:16px;background:#111b10;
+}
+#swap-modal .swap-asset-panel label {font-size:12px;font-weight:700;color:var(--muted)}
+.swap-asset-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,52%);gap:10px;align-items:center}
+#swap-modal .swap-asset-row :is(input,output) {
+    display:block;min-width:0;padding:0;background:transparent;border:0;
+    font:600 clamp(21px,5vw,29px) 'Space Grotesk',sans-serif;color:var(--text);
+    overflow-wrap:anywhere;
+}
+#swap-modal .swap-asset-row select {padding:9px;min-height:42px;background:#253421;border-radius:12px}
+#swap-modal .swap-flip {
+    position:relative;z-index:1;justify-self:center;margin:-15px 0;
+    width:34px;min-height:34px;padding:0;display:grid;place-items:center;border:2px solid #182016;border-radius:11px;
+}
+.swap-flip .ui-icon {width:17px;height:17px;transform:rotate(90deg)}
+.swap-details {margin-top:16px;padding:14px!important;background:#111b10;border:1px solid var(--line);border-radius:15px}
+#swap-modal .swap-details h3 {margin:0 0 14px;font-size:15px}
+.swap-details dl {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:10px;margin:0 0 15px;font-size:13px}
+.swap-details dt {color:var(--muted)}
+.swap-details dd {margin:0;text-align:right;overflow-wrap:anywhere}
+#asset-swap-order {width:100%;min-height:44px}
+#asset-swap-status {font-size:13px;color:var(--muted)}
+#swap-modal [role="status"]:empty {display:none}
+
+.swap-panel-heading {display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.swap-panel-heading span {font-size:11px;color:var(--muted);overflow-wrap:anywhere;text-align:right}
+#swap-modal .swap-max {width:max-content;min-height:32px;padding:5px 12px;margin-top:6px;font-size:12px}

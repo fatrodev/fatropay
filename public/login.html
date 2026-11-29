@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Sign in · Fatropay</title><link rel="stylesheet" href="/site.css?v=qie-mobile"><link rel="stylesheet" href="/icons.css"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101510"><meta name="apple-mobile-web-app-title" content="Fatropay"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/qie-connect.css?v=qie-mobile-recovery"><link rel="stylesheet" href="/credential-dialog.css?v=centered-fields"></head><body class="auth-page"><nav class="site-nav wrap auth-nav" aria-label="Navigation"><a class="brand" href="/">◈ fatropay</a><a class="text-link" href="/"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-left"></use></svg> Back to home</a></nav><main class="wrap auth-layout"><section class="auth-story"><p class="eyebrow"><span class="dot"></span> YOUR MERCHANT WORKSPACE</p><h1>A better flow.<br><em>Starts here.</em></h1><p>Your payment addresses, settlement wallet, and API integration. Together in one workspace.</p><ul class="auth-points"><li><span><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-up-right"></use></svg></span> A fresh deposit address for every order</li><li><span><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#code"></use></svg></span> Clear fee estimates before settlement</li><li><span><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#wallet"></use></svg></span> A dedicated wallet assigned to your account</li></ul><p class="fine">Mainnet payments across eight networks, including Bitcoin Cash, Solana and Tron.</p></section><section class="auth-box" aria-labelledby="auth-title"><div class="auth-tabs" id="auth-tabs" role="tablist" aria-label="Account access"><button id="login-tab" role="tab" aria-selected="true" aria-controls="auth-form">Log in</button><button id="register-tab" role="tab" aria-selected="false" aria-controls="auth-form">Create account</button></div><h2 id="auth-title">Welcome back.</h2><p id="auth-description">Sign in to your Fatropay workspace.</p><form id="auth-form" class="auth-form">
+<div id="auth-methods" class="auth-methods" role="group" aria-label="Account method" hidden>
+    <button id="password-method" class="auth-method" type="button" aria-pressed="true">
+        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg><span>Email or username</span>
+    </button>
+    <button id="qie-method" class="auth-method" type="button" aria-pressed="false">
+        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#wallet"></use></svg><span>QIE ID</span>
+    </button>
+</div><div class="auth-field" id="username-field" hidden><label for="username">Username</label><input id="username" name="username" maxlength="30" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username" disabled></div><div class="auth-field" id="name-field" hidden><label for="name">Business name</label><input id="name" name="name" autocomplete="organization" maxlength="100" placeholder="Your business"></div><div class="auth-field" id="login-identifier-field"><label id="login-identifier-label" for="email">Email or username</label><input id="email" name="email" type="email" autocomplete="username" maxlength="254" placeholder="you@business.com" required></div><div class="auth-field" id="login-password-field"><label for="password">Password</label><div class="password-wrap"><input id="password" name="password" type="password" autocomplete="current-password" required><button id="show-password" type="button" aria-controls="password" aria-pressed="false">Show</button></div><small id="password-help" hidden>Use at least 12 characters. A unique passphrase works well.</small></div><div class="auth-field" id="qie-login-field" hidden>
+<small id="qie-id-help">Approve the sign-in message in the wallet linked to your QIE ID.</small>
+<div id="qie-login-wallet-help" class="qie-login-wallet-help" hidden>
+    <span>On a phone, approve the connection and signature in your wallet, then return to this tab.</span>
+    <a href="https://www.qie.digital/wallet" target="_blank" rel="noopener noreferrer">Get QIE Wallet <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a>
+</div>
+</div><button id="submit" class="button" type="submit">Log in to workspace <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-up-right"></use></svg></button></form>
+<form id="account-email-form" class="auth-form" hidden>
+    <div class="auth-field" id="recovery-email-field">
+        <label for="recovery-email">Email address</label>
+        <input id="recovery-email" type="email" autocomplete="email" maxlength="254" required>
+    </div>
+    <div class="auth-field" id="reset-password-field" hidden>
+        <label for="new-password">New password</label>
+        <input id="new-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>
+        <label for="confirm-password">Confirm new password</label>
+        <input id="confirm-password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required>
+        <small>Use at least 12 characters.</small>
+    </div>
+    <button type="submit" id="email-submit" class="button"></button>
+</form>
+<p id="auth-message" class="auth-message" role="status" aria-live="polite"></p>
+<div class="auth-recovery-links" id="login-links">
+    <a href="/login?mode=forgot" data-auth-mode="forgot">Forgot password?</a>
+    <a href="/login?mode=resend" data-auth-mode="resend">Resend verification</a>
+</div>
+<div class="auth-recovery-links" id="email-links" hidden>
+    <a href="/login" data-auth-mode="login">Back to sign in</a>
+    <a href="/login?mode=resend" id="verify-retry" data-auth-mode="resend" hidden>Request a new verification link</a>
+    <a href="/login?mode=forgot" id="reset-retry" data-auth-mode="forgot" hidden>Request a new reset link</a>
+</div>
+<p class="auth-note">Use the exact asset and network shown on each payment request. <a href="/#how-it-works">See how Fatropay works <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-up-right"></use></svg></a></p></section></main><dialog id="login-authenticator" class="wallet-modal pin-dialog" aria-labelledby="login-authenticator-title">
+    <button type="button" class="close-modal pin-dialog-close" id="login-authenticator-close" aria-label="Cancel authenticator check"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button>
+    <form id="login-authenticator-form" class="credential-form">
+        <div class="credential-heading">
+            <span class="pin-dialog-mark" aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#shield"></use></svg></span>
+            <h2 id="login-authenticator-title">Authenticator code</h2>
+        </div>
+        <div class="credential-fields">
+            <div class="pin-digits" role="group" aria-label="Six-digit authenticator code"></div>
+        </div>
+        <div class="credential-footer">
+            <button type="submit">Verify and sign in</button>
+            <p id="login-authenticator-status" role="status"></p>
+        </div>
+    </form>
+</dialog>
+<script src="/credential-digits.js?v=centered"></script><script src="/icons.js"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/auth.js?v=qie-credentials"></script></body></html>
