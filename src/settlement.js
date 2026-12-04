@@ -1,3 +1,4 @@
+import { savedPaymentFeeRate, saveSweptPlatformFee } from './payment-fees.js';
 import { withDatabaseLease, assertDatabaseLease } from './workers.js';
 import { Wallet, Transaction, formatEther, formatUnits, keccak256, parseEther } from 'ethers';
 import { erc20 } from './assets.js';
@@ -16,25 +17,52 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
         const result = await r.call({ to: asset.contract, data: erc20.encodeFunctionData('balanceOf', [address]), blockTag });
         return erc20.decodeFunctionResult('balanceOf', result)[0];
     }
-    async function balances(address, asset) {
+    const tokenMetadata = new Map();
+    const readTokenMetadata = db.prepare('SELECT value FROM app_meta WHERE key=?');
+    const saveTokenMetadata = db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+    async function verifyToken(asset, provider) {
+        const key = 'checked-token:v1:' + asset.network + ':' + asset.contract.toLowerCase() + ':' + asset.decimals;
+        let check = tokenMetadata.get(key);
+        if (check?.until > now()) return check.result;
+        check = {until:now() + 15 * 60_000};
+        check.result = (async () => {
+            const saved = Number((await readTokenMetadata.get(key))?.value);
+            if (saved > now()) {
+                check.until = saved;
+                return;
+            }
+            const [code,result] = await Promise.all([
+                provider.getCode(asset.contract),
+                provider.call({ to:asset.contract, data:erc20.encodeFunctionData('decimals') }),
+            ]);
+            if (code === '0x') throw fail(503, `${asset.symbol} contract is not deployed on the configured network`);
+            if (Number(erc20.decodeFunctionResult('decimals', result)[0]) !== asset.decimals)
+                throw fail(503, `${asset.symbol} contract decimals do not match configuration`);
+            await saveTokenMetadata.run(key,String(check.until));
+        })().catch(error => {
+            if (tokenMetadata.get(key) === check) tokenMetadata.delete(key);
+            throw error;
+        });
+        tokenMetadata.set(key, check);
+        return check.result;
+    }
+
+    async function balances(address, asset, { firstBlockOnly = false } = {}) {
         if (assetNetwork(asset).family !== 'evm')
             return services[asset.network].balances(address, asset);
-        const r = await rpc(asset.network), block = await r.getBlockNumber(), tag = Math.max(0, block - confirmations + 1);
-        if (asset.contract) {
-            const code = await r.getCode(asset.contract);
-            if (code === '0x')
-                throw fail(503, `${asset.symbol} contract is not deployed on the configured network`);
-            const decimals = erc20.decodeFunctionResult('decimals', await r.call({ to: asset.contract, data: erc20.encodeFunctionData('decimals') }))[0];
-            if (Number(decimals) !== asset.decimals)
-                throw fail(503, `${asset.symbol} contract decimals do not match configuration`);
+        const r = await rpc(asset.network);
+        const read = blockTag => asset.contract ? tokenBalance(r, asset, address, blockTag) : r.getBalance(address, blockTag);
+        const metadata = asset.contract ? verifyToken(asset, r) : null;
+        if (firstBlockOnly) {
+            const [latest] = await Promise.all([read('latest'), metadata]);
+            return {latest};
         }
-        const [confirmed, latest] = await Promise.all(asset.contract ?
-            [tokenBalance(r, asset, address, tag), tokenBalance(r, asset, address, 'latest')] :
-            [r.getBalance(address, tag), r.getBalance(address)]);
+        const [block] = await Promise.all([r.getBlockNumber(), metadata]);
+        const [confirmed, latest] = await Promise.all([read(Math.max(0, block - confirmations + 1)), read('latest')]);
         return { confirmed, latest };
     }
-    async function refresh(p) {
-        const asset = assetFor(p), b = await balances(p.address, asset);
+    async function refresh(p, options) {
+        const asset = assetFor(p), b = await balances(p.address, asset, options);
         const included = checkoutFunds(assetNetwork(asset), b);
         await db.transaction(async () => {
             const current = await db.prepare('SELECT status,received_at FROM payments WHERE id=?' +
@@ -66,7 +94,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
             await refresh(p);
             return services[asset.network].quote(p, { firstBlock });
         }
-        const r = await rpc(asset.network), b = await refresh(p);
+        const r = await rpc(asset.network), b = await refresh(p, {firstBlockOnly:firstBlock});
         const funded = firstBlock ? b.checkoutConfirmed : b.confirmed;
         if (funded < BigInt(p.amount))
             throw fail(409, 'Payment has insufficient confirmed funds');
@@ -74,7 +102,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
         if (!gasPrice || gasPrice <= 0n)
             throw fail(503, 'RPC did not return gas price');
         const destination = (await wallets.get(p.merchant_id, assetFor(p).network)).address;
-        const platformFee = funded * BigInt(feeBps) / 10000n;
+        const platformFee = funded * BigInt(await savedPaymentFeeRate(db,p.id,feeBps)) / 10000n;
         let value = funded - platformFee, gas = 21000n, data = '0x', to = destination;
         let gasBalance = funded;
         if (asset.contract) {
@@ -255,6 +283,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                 amount: formatUnits(q.value, q.asset.decimals), fee: formatEther(q.networkFee), created_at: new Date().toISOString(), amount_units: q.value.toString() };
             await db.transaction(async () => {
                 await db.prepare('INSERT INTO sweeps(id,payment_id,raw_tx,tx_hash,status,amount,fee,created_at,amount_units) VALUES(@id,@payment_id,@raw_tx,@tx_hash,@status,@amount,@fee,@created_at,@amount_units)').run(s);
+                await saveSweptPlatformFee(db,p.id,q.platformFee);
                 await db.prepare("UPDATE payments SET status='sweeping',settlement_error=NULL WHERE id=?").run(p.id);
             })();
             await broadcast(r, raw, s.tx_hash);
@@ -298,7 +327,13 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                 await db.prepare("INSERT INTO app_meta VALUES('settlement_inflight_cursor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(settlementCursor));
             if (db.dialect === 'postgres')
                 cursor = Number((await db.prepare("SELECT value FROM app_meta WHERE key='settlement_cursor'").get())?.value || 0);
-            const payments = await db.prepare("SELECT rowid AS cursor,* FROM payments WHERE rowid>? AND status NOT IN ('swept','sweep_failed') AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key='admin_reconcile:' || payments.id) AND NOT EXISTS (SELECT 1 FROM sweeps WHERE payment_id=payments.id AND status IN ('prepared','broadcast')) ORDER BY rowid LIMIT 25").all(cursor);
+            const cutoff = new Date(now()).toISOString();
+            const payments = await db.prepare(`SELECT rowid AS cursor,* FROM payments
+                WHERE rowid>? AND status NOT IN ('swept','sweep_failed')
+                AND (expires_at>? OR received_at IS NOT NULL OR status IN ('paid','sweeping'))
+                AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key='admin_reconcile:' || payments.id)
+                AND NOT EXISTS (SELECT 1 FROM sweeps WHERE payment_id=payments.id AND status IN ('prepared','broadcast'))
+                ORDER BY rowid LIMIT 25`).all(cursor,cutoff);
             if (!payments.length) {
                 cursor = 0;
                 if (db.dialect === 'postgres')
@@ -310,7 +345,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                     break;
                 cursor = p.cursor;
                 try {
-                    const funding = p.status !== 'sweeping' ? await refresh(p) : null;
+                    const funding = p.status !== 'sweeping' ? await refresh(p, {firstBlockOnly:true}) : null;
                     if (autoSweep && p.status === 'paid' && funding?.checkoutConfirmed >= BigInt(p.amount))
                         await sweep(p, { firstBlock: true });
                 }

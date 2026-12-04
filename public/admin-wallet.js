@@ -2,20 +2,31 @@ let adminWallet = null;
 let adminAssetsExpanded = false;
 let adminWithdrawalQuote = null;
 let adminWithdrawalBusy = false;
+let adminWithdrawalRevision = 0;
+let usePreviousAdminWallet = false;
 let adminScanRunning = false;
 let adminScanStopped = false;
 
-const money = value => Number.isFinite(value) ? new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(value) : 'Unavailable';
+const assetDialog = $('#admin-asset-dialog');
+const balanceToggle = $('#admin-balance-visibility');
+const selectAdminTab = FatropayAssets.bindTabs();
+let adminAssetSymbol, adminAssetId, adminBalancesHidden = false;
+try { adminBalancesHidden = sessionStorage.getItem('fatropay-admin-hide-balances') === 'true'; } catch {}
 
 function clearAdminWallet() {
     adminScanStopped = true;
-    adminWithdrawalQuote = null;
+    dismissAdminPull();
+    clearAdminQuote();
+    usePreviousAdminWallet = false;
     adminWallet = null;
-    $('#admin-assets').replaceChildren();
+    $('#assets').replaceChildren();
     $('#admin-transfer-history').replaceChildren();
-    $('#admin-portfolio').textContent = '—';
+    $('#portfolio').textContent = '—';
+    adminAssetsExpanded = false;
+    adminAssetSymbol = adminAssetId = undefined;
+    selectAdminTab('assets');
     $('#admin-scan-results').replaceChildren();
-    for (const id of ['admin-receive-dialog','admin-withdraw-dialog','admin-scan-dialog']) $('#'+id).close();
+    for (const id of ['admin-asset-dialog','admin-receive-dialog','admin-withdraw-dialog','admin-scan-dialog']) $('#'+id).close();
 }
 async function loadAdminWallet() {
     adminWallet = await api('/wallet');
@@ -45,27 +56,60 @@ async function loadAdminWallet() {
     }
     if (!history.data.length) panel.append(node('p','Fee collections and withdrawals will appear here.'));
 }
+function renderAdminBalances() {
+    if (!adminWallet) return;
+    const known = adminWallet.assets.filter(asset => Number.isFinite(asset.reference_value_usd));
+    const total = known.length ? known.reduce((sum, asset) => sum + asset.reference_value_usd, 0) : null;
+    FatropayAssets.renderBalances({...adminWallet, reference_total_usd:total}, adminAssetsExpanded,
+        {hidden:adminBalancesHidden, open:openAdminAsset});
+    $('#wallet-status').textContent = adminWallet.valuation_complete ? 'Confirmed fee collections appear in these wallets.' :
+        'Some balances or market prices are unavailable.';
+}
+function renderBalanceToggle() {
+    balanceToggle.setAttribute('aria-pressed', String(adminBalancesHidden));
+    balanceToggle.setAttribute('aria-label', adminBalancesHidden ? 'Show balances' : 'Hide balances');
+    balanceToggle.querySelector('use').setAttribute('href', '/icons.svg#' + (adminBalancesHidden ? 'eye-off' : 'eye'));
+}
+
+function openAdminAsset(symbol) {
+    adminAssetSymbol = symbol;
+    adminAssetId = undefined;
+    if (renderAdminAsset()) assetDialog.showModal();
+}
+
+function renderAdminAsset() {
+    const networks = FatropayAssets.sort(adminWallet.assets.filter(asset => asset.symbol === adminAssetSymbol));
+    const selected = networks.find(asset => asset.id === adminAssetId) || networks[0];
+    if (!selected) { assetDialog.close(); return false; }
+    adminAssetId = selected.id;
+    $('#admin-asset-title').textContent = selected.name;
+    $('#admin-asset-logo').src = selected.logo;
+    $('#admin-asset-networks').replaceChildren(...networks.map(asset => {
+        const button = node('button', asset.network_name);
+        button.type = 'button';
+        button.className = 'secondary';
+        button.setAttribute('aria-pressed', String(asset.id === selected.id));
+        button.onclick = () => { adminAssetId = asset.id; renderAdminAsset(); };
+        return button;
+    }));
+    const amount = selected.balance == null ? 'Unavailable' : FatropayAmount.label(selected.balance, selected) + ' ' + selected.symbol;
+    $('#admin-asset-details').replaceChildren(...[
+        ['Balance', adminBalancesHidden ? '••••••' : amount],
+        ['Estimated value', adminBalancesHidden ? '••••••' : FatropayAssets.usd(selected.reference_value_usd)],
+        ['Market price', FatropayAssets.usd(selected.price_usd)],
+        ['Network', selected.network_name],
+        ...(selected.error ? [['Status', selected.error]] : []),
+    ].flatMap(([label, value]) => [node('dt', label), node('dd', value)]));
+    $('#admin-asset-receive').disabled = !adminWallet.wallets.some(network => network.id === selected.network && network.address);
+    $('#admin-asset-withdraw').disabled = !(selected.address || selected.legacy_wallet?.address);
+    return true;
+}
+
 function renderAdminWallet() {
+    renderAdminBalances();
+    renderBalanceToggle();
+    if (assetDialog.open) renderAdminAsset();
     const assets = FatropayAssets.sort(adminWallet.assets);
-    const visible = adminAssetsExpanded ? assets : assets.slice(0,4);
-    $('#admin-assets').replaceChildren();
-    for (const asset of visible) {
-        const row = node('article',''); row.className = 'asset-row';
-        const identity = node('div',''); identity.className = 'asset-identity';
-        const image = node('img',''); image.src = asset.logo; image.alt = ''; image.className = 'token-logo';
-        const name = node('div','');
-        name.append(node('b',asset.name),node('small',asset.symbol+' · '+asset.network_name),node('small',money(asset.price_usd)+' per '+asset.symbol));
-        identity.append(image,name);
-        const balance = node('div',''); balance.className = 'asset-amounts';
-        balance.append(node('strong',money(asset.reference_value_usd)),node('span',asset.balance === null ? 'Unavailable' : FatropayAmount.label(asset.balance,{symbol:asset.symbol,price:asset.price_usd})+' '+asset.symbol));
-        if (asset.error) balance.append(node('small',asset.error));
-        row.append(identity,balance); $('#admin-assets').append(row);
-    }
-    const known = assets.filter(a=>Number.isFinite(a.reference_value_usd));
-    $('#admin-portfolio').textContent = known.length ? money(known.reduce((total,a)=>total+a.reference_value_usd,0)) : 'Unavailable';
-    $('#admin-wallet-status').textContent = known.length < assets.length ? 'Some balances or market prices are unavailable.' : 'Confirmed fee collections appear in these wallets.';
-    $('#admin-assets-more').hidden = assets.length <= 4;
-    $('#admin-assets-more').textContent = adminAssetsExpanded ? 'Show less' : 'More ('+(assets.length-4)+')';
     const receive = $('#admin-receive-network'), withdraw = $('#admin-withdraw-asset');
     const oldNetwork = receive.value, oldAsset = withdraw.value;
     receive.replaceChildren(); withdraw.replaceChildren();
@@ -75,10 +119,12 @@ function renderAdminWallet() {
     }
     for (const asset of assets) {
         const option = TokenPicker.option(asset);
-        option.disabled = !asset.address; withdraw.append(option);
+        option.disabled = !(asset.address || asset.legacy_wallet?.address); withdraw.append(option);
     }
     if (adminWallet.wallets.some(n=>n.id===oldNetwork)) receive.value = oldNetwork;
     if (assets.some(a=>a.id===oldAsset)) withdraw.value = oldAsset;
+    if (withdraw.value !== oldAsset) clearAdminQuote();
+    renderAdminWithdrawalSource();
     renderAdminReceive();
 }
 function renderAdminReceive() {
@@ -86,28 +132,123 @@ function renderAdminReceive() {
     $('#admin-receive-address').textContent = network?.address || 'Wallet unavailable. Configure this network’s RPC and refresh.';
     $('#admin-receive-copy').disabled = !network?.address;
 }
-$('#admin-assets-more').onclick = () => {adminAssetsExpanded=!adminAssetsExpanded;renderAdminWallet();};
+$('#assets-more').onclick = () => { adminAssetsExpanded = !adminAssetsExpanded; renderAdminBalances(); };
+balanceToggle.onclick = () => {
+    adminBalancesHidden = !adminBalancesHidden;
+    try { sessionStorage.setItem('fatropay-admin-hide-balances', String(adminBalancesHidden)); } catch {}
+    renderBalanceToggle();
+    renderAdminBalances();
+};
+$('#admin-asset-receive').onclick = () => {
+    const asset = adminWallet?.assets.find(entry => entry.id === adminAssetId);
+    if (!asset) return;
+    $('#admin-receive-network').value = asset.network;
+    renderAdminReceive();
+    assetDialog.close();
+    $('#admin-receive-dialog').showModal();
+};
+$('#admin-asset-withdraw').onclick = () => {
+    if (!adminAssetId) return;
+    assetDialog.close();
+    openAdminWithdrawal(adminAssetId);
+};
 $('#admin-wallet-refresh').onclick = event => action(event.currentTarget,loadAdminWallet);
 $('#admin-receive-open').onclick = () => $('#admin-receive-dialog').showModal();
 $('#admin-receive-network').onchange = renderAdminReceive;
 $('#admin-receive-copy').onclick = event => action(event.currentTarget,async()=>{await navigator.clipboard.writeText($('#admin-receive-address').textContent);});
-$('#admin-withdraw-open').onclick = () => $('#admin-withdraw-dialog').showModal();
+
+const withdrawalDialog = $('#admin-withdraw-dialog');
+const withdrawalAsset = $('#admin-withdraw-asset');
+const currentSource = $('#admin-source-current');
+const previousSource = $('#admin-source-previous');
+
+function selectedAdminWithdrawalAsset() {
+    return adminWallet?.assets.find(asset => asset.id === withdrawalAsset.value);
+}
+
+function renderAdminWithdrawalSource() {
+    const asset = selectedAdminWithdrawalAsset();
+    const previous = asset?.legacy_wallet;
+    const hasPrevious = Boolean(previous?.address && previous.address.toLowerCase() !== asset.address?.toLowerCase());
+    if (!hasPrevious) usePreviousAdminWallet = false;
+    else if (!asset.address) usePreviousAdminWallet = true;
+    currentSource.disabled = !asset?.address;
+    previousSource.disabled = !hasPrevious;
+    currentSource.setAttribute('aria-pressed', String(!usePreviousAdminWallet));
+    previousSource.setAttribute('aria-pressed', String(usePreviousAdminWallet));
+    $('#admin-withdraw-source-options').hidden = !hasPrevious;
+    const wallet = usePreviousAdminWallet ? previous : asset;
+    const balance = wallet?.available_balance ?? wallet?.balance;
+    $('#admin-withdraw-source-details').hidden = !wallet?.address;
+    $('#admin-withdraw-source-address').textContent = wallet?.address || '';
+    $('#admin-withdraw-source-balance').textContent = balance == null ? 'Balance unavailable' :
+        'Available: ' + FatropayAmount.label(balance, asset) + ' ' + asset.symbol;
+}
+
+function openAdminWithdrawal(assetId) {
+    if (assetId) {
+        withdrawalAsset.value = assetId;
+        withdrawalAsset.dispatchEvent(new Event('change'));
+    }
+    usePreviousAdminWallet = false;
+    clearAdminQuote();
+    $('#admin-withdraw-message').textContent = '';
+    renderAdminWithdrawalSource();
+    withdrawalDialog.showModal();
+}
+
 function clearAdminQuote() {
+    adminWithdrawalRevision++;
     adminWithdrawalQuote = null;
     $('#admin-withdraw-review').replaceChildren();
     $('#admin-withdraw-review').hidden = true;
     $('#admin-withdraw-confirm').hidden = true;
 }
-for (const id of ['admin-withdraw-asset','admin-withdraw-destination','admin-withdraw-amount']) $('#'+id).addEventListener('input',clearAdminQuote);
+
+$('#admin-withdraw-open').onclick = () => openAdminWithdrawal();
+currentSource.onclick = () => {
+    usePreviousAdminWallet = false;
+    clearAdminQuote();
+    renderAdminWithdrawalSource();
+};
+previousSource.onclick = () => {
+    usePreviousAdminWallet = true;
+    clearAdminQuote();
+    renderAdminWithdrawalSource();
+};
+withdrawalDialog.addEventListener('close', clearAdminQuote);
+withdrawalAsset.addEventListener('change', () => {
+    usePreviousAdminWallet = false;
+    clearAdminQuote();
+    renderAdminWithdrawalSource();
+});
+for (const id of ['admin-withdraw-destination','admin-withdraw-amount']) $('#'+id).addEventListener('input',clearAdminQuote);
 $('#admin-withdraw-form').onsubmit = async event => {
     event.preventDefault(); if (adminWithdrawalBusy) return;
-    const snapshot = {asset_id:$('#admin-withdraw-asset').value,destination:$('#admin-withdraw-destination').value,amount:$('#admin-withdraw-amount').value};
+    const asset = selectedAdminWithdrawalAsset();
+    const source = usePreviousAdminWallet ? asset?.legacy_wallet : asset;
+    if (!source?.address) {
+        $('#admin-withdraw-message').textContent = 'Choose an available source wallet.';
+        return;
+    }
+    const snapshot = {
+        asset_id:asset.id,
+        destination:$('#admin-withdraw-destination').value,
+        amount:$('#admin-withdraw-amount').value,
+        source_address:source.address,
+    };
     clearAdminQuote(); adminWithdrawalBusy = true;
+    const revision = adminWithdrawalRevision;
     try {
         const quote = await api('/withdrawals/quote',snapshot);
-        if (snapshot.asset_id!==$('#admin-withdraw-asset').value || snapshot.destination!==$('#admin-withdraw-destination').value || snapshot.amount!==$('#admin-withdraw-amount').value) throw Error('Details changed. Review the updated withdrawal.');
+        if (!withdrawalDialog.open || revision !== adminWithdrawalRevision) return;
         adminWithdrawalQuote = quote;
-        $('#admin-withdraw-review').append(node('p','Recipient receives '+quote.amount+' '+quote.currency),node('p',quote.destination),node('p','Maximum network fee '+quote.maximum_network_fee+' '+quote.fee_currency));
+        $('#admin-withdraw-review').append(
+            node('p','From '+quote.source),
+            node('p','Recipient receives '+quote.amount+' '+quote.currency),
+            node('p','To '+quote.destination),
+            node('p','Maximum network fee '+quote.maximum_network_fee+' '+quote.fee_currency),
+        );
         $('#admin-withdraw-review').hidden = false;
         $('#admin-withdraw-confirm').hidden = false;
         $('#admin-withdraw-message').textContent = 'Review the address and amount before authorizing.';
@@ -174,4 +315,9 @@ async function scanAdminAddresses(sweep) {
 $('#admin-scan-start').onclick = () => scanAdminAddresses(false);
 $('#admin-sweep-start').onclick = () => scanAdminAddresses(true);
 $('#admin-scan-stop').onclick = () => {adminScanStopped=true;};
+const dismissAdminPull = bindWalletPull({
+    enabled: () => Boolean(token) && !$('#admin-controls').hidden,
+    refresh: () => Promise.all([loadAdminWallet(), list()]),
+    onError: error => { $('#admin-message').textContent = error.message; }
+});
 $('#admin-scan-dialog').addEventListener('close',()=>{adminScanStopped=true;});

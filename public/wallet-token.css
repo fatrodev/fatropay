@@ -58,8 +58,6 @@ body:has(#token-page:not([hidden])) .merchant-chat-launcher {display:none}
 .receive-qr-panel img {width:164px;height:164px;border-radius:12px;background:#fff}
 .receive-qr-panel figcaption {font-size:13px;color:var(--muted);text-align:center}
 
-.transaction-list {list-style:none;padding:0;margin:8px 0 0;border-top:1px solid var(--line)}
-.transaction-list-item {min-width:0;border-bottom:1px solid var(--line)}
 .transaction-empty {padding:14px 6px;color:var(--muted);font-size:13px}
 .transaction-row {
     display:grid;grid-template-columns:32px minmax(0,1fr) minmax(0,auto) 14px;align-items:center;
@@ -77,7 +75,6 @@ body:has(#token-page:not([hidden])) .merchant-chat-launcher {display:none}
 .transaction-row strong {font-size:13px}
 .transaction-row small {font-size:11px;color:var(--muted)}
 .transaction-row-amount {text-align:right;font-variant-numeric:tabular-nums}
-.transaction-status-action {margin:0 0 6px 48px;padding:4px 8px;font-size:11px;min-height:28px}
 
 .merchant-dashboard {--dialog-inset:clamp(8px,2.5vw,28px);--dialog-padding:clamp(16px,3vw,30px)}
 .merchant-dashboard .wallet-modal:not(.chat-page,.pin-dialog), .merchant-dashboard #invoices-modal,
@@ -367,3 +364,167 @@ body:has(#token-page:not([hidden])) .merchant-chat-launcher {display:none}
 .account-settings-links > button > span:nth-child(2) {
   flex: 1;
 }
+
+.activity-controls.payment-link-actions {
+    display: flex;
+    gap: 8px;
+}
+
+.payment-link-actions :is(button, a) {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+}
+
+.payment-link-actions .ui-icon {
+    width: 18px;
+    height: 18px;
+}
+
+.merchant-activity-list {
+    display: grid;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.merchant-activity-card {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-inline-end: 8px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--panel);
+    min-width: 0;
+}
+
+.merchant-activity-summary {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+    align-items: center;
+    gap: 10px;
+    flex: 1;
+    min-width: 0;
+    min-height: 60px;
+    padding: 8px 10px 8px 13px;
+    background: transparent;
+    color: var(--text);
+    text-align: start;
+}
+
+.merchant-activity-summary:hover,
+.merchant-activity-summary:focus-visible {
+    background: #222d1e;
+}
+
+.merchant-activity-summary strong,
+.merchant-activity-summary small {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.merchant-activity-summary strong {font-size: 13px}
+.merchant-activity-summary small {font-size: 11px; color: var(--muted)}
+.merchant-activity-value {text-align: end; font-variant-numeric: tabular-nums}
+.merchant-activity-value .status-pill {padding: 2px 7px}
+.activity-controls.merchant-activity-actions {display: flex; gap: 4px; flex: none}
+.merchant-activity-actions :is(button, a) {
+    width: 36px;
+    min-height: 38px;
+    height: 38px;
+}
+
+.merchant-transaction-summary {
+    grid-template-columns: 32px minmax(0, 1fr) minmax(0, auto) 14px;
+}
+
+.merchant-transaction-summary > .ui-icon {
+    width: 14px;
+    height: 14px;
+    color: var(--muted);
+}
+
+.merchant-activity-actions .ui-icon {width: 18px; height: 18px}
+.merchant-activity-value .status-failed {background: #472926; color: #ffb8a9}
+
+.status-funding {background: #3c331f; color: #efd39a}
+.status-expired {background: #2c302b; color: #c5ccc0}
+
+.merchant-payment-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    padding: 14px;
+    background: #212e1c;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+}
+
+.merchant-payment-hero strong {
+    font: 650 clamp(20px, 5vw, 30px) 'Space Grotesk', sans-serif;
+    overflow-wrap: anywhere;
+}
+
+.wallet-list-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 60px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    color: var(--muted);
+    background: var(--panel);
+    font-size: 13px;
+}
+
+.wallet-list-loading::before {
+    content: '';
+    width: 14px;
+    height: 14px;
+    border: 2px solid #43533a;
+    border-top-color: var(--lime);
+    border-radius: 50%;
+}
+
+.asset-skeleton:disabled {
+    position: relative;
+    overflow: hidden;
+    opacity: 1;
+    cursor: default;
+    pointer-events: none;
+}
+
+.asset-skeleton :is(b, small, strong, .asset-amounts > span) {
+    color: transparent;
+    background: #34412e;
+    border-radius: 5px;
+}
+
+.asset-skeleton .token-logo {background: #34412e; border-radius: 50%}
+.asset-skeleton .asset-identity small {width: fit-content; color: transparent}
+.asset-skeleton .asset-amounts > span {width: fit-content; margin-inline-start: auto}
+
+@media (prefers-reduced-motion: no-preference) {
+    .wallet-list-loading::before {animation: wallet-list-spin 800ms linear infinite}
+
+    .asset-skeleton::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(105deg, transparent 28%, #d8fc7116 50%, transparent 72%);
+        transform: translateX(-100%);
+        animation: wallet-card-slide 1.6s ease-in-out infinite;
+        pointer-events: none;
+    }
+}
+
+@keyframes wallet-list-spin { to { rotate: 1turn; } }
+@keyframes wallet-card-slide { to { transform: translateX(100%); } }

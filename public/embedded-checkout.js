@@ -168,7 +168,10 @@ import { applyCheckoutDesign } from './checkout-design.js';
                         window.parent.postMessage({ type: 'fatropay:payment-confirmed', url: successUrl }, settings.embed_origin);
                 }
             }
-            if (!['paid', 'late_payment'].includes(payment.status)) poll = setTimeout(() => showPayment(paths), 3000);
+            if (payment.monitoring_active !== false && !['paid', 'late_payment'].includes(payment.status)) {
+                const expired = Date.parse(payment.server_time) >= Date.parse(payment.expires_at);
+                poll = setTimeout(() => showPayment(paths), expired ? 30_000 : 3000);
+            }
         } catch (error) {
             $('payment-status').textContent = error.message;
             poll = setTimeout(() => showPayment(paths), 15000);

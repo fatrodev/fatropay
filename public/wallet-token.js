@@ -313,7 +313,8 @@ globalThis.FatropayToken = (() => {
             for (const item of data.data) {
                 const row = element('li'), time = new Date(item.created_at).toLocaleString();
                 const incoming = item.direction === 'incoming';
-                const heading = incoming ? 'Received' : 'Sent';
+                const statusLabel = walletTransactionStatus(item);
+                const heading = incoming ? 'Received' : statusLabel === 'Sent' ? 'Sent' : 'Outgoing transfer';
                 const control = element('button');
                 control.className = 'transaction-row';
                 control.type = 'button';
@@ -325,7 +326,7 @@ globalThis.FatropayToken = (() => {
                 const summary = element('span', null, 'transaction-row-summary');
                 summary.append(element('strong', heading), element('small', time));
                 const total = element('span', null, 'transaction-row-amount');
-                total.append(element('strong', amount(item.amount, asset)), element('small', item.included ? 'Received' : item.status.replaceAll('_',' ')));
+                total.append(element('strong', amount(item.amount, asset)), element('small', statusLabel));
                 control.append(icon, summary, total, FatropayIcon('arrow-right'));
                 row.append(control);
                 list.append(row);

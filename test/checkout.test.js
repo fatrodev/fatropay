@@ -65,6 +65,11 @@ test('a payment mined after expiry is recorded as late without redirecting', asy
         s.fund('1', '0');
         s.advance(6000);
         response = (await s.request(publicPath, '')).body;
+        assert.equal(response.status, 'expired');
+        assert.equal(response.monitoring_active, false);
+        const manual = await s.request('/api/v1/payments/' + payment.id, m.api_key);
+        assert.equal(manual.status, 200);
+        response = (await s.request(publicPath, '')).body;
         assert.equal(response.status, 'late_payment');
         assert.equal(response.success_url, null);
         assert.equal((await s.request(payment.checkout_url + '/confirmed', '')).status, 404);

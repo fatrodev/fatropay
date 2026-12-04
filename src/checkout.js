@@ -66,6 +66,7 @@ function paymentUri(p, asset, due) {
         uri = `ethereum:${p.address}@${asset.chain_id}?value=${due}`;
     return uri;
 }
+const monitorsPayment = (payment, now) => Boolean(payment.received_at) || Date.parse(payment.expires_at) > now;
 const successKey = merchantId => 'checkout_success_url:' + merchantId;
 
 export function installCheckout(app, { db, auth, assetFor, settlements, webhooks, autoSweep = false, now }) {
@@ -104,6 +105,16 @@ export function installCheckout(app, { db, auth, assetFor, settlements, webhooks
 
     const updates = new Map();
     async function update(payment) {
+        const status = checkoutState(payment, now());
+        const settled = ['sweeping','swept','sweep_failed'].includes(payment.status);
+        const monitoringEnded = ['expired','late_confirming'].includes(status) &&
+            !monitorsPayment(payment, now());
+        if (settled || monitoringEnded) {
+            const requested = settled ? payment.amount : '0';
+            const latest = BigInt(payment.received_amount ?? requested);
+            const checkoutConfirmed = BigInt(payment.confirmed_received_amount ?? requested);
+            return {ok:true, latest, checkoutConfirmed};
+        }
         const previous = updates.get(payment.id);
         if (previous && previous.until > now())
             return previous.task;
@@ -113,7 +124,7 @@ export function installCheckout(app, { db, auth, assetFor, settlements, webhooks
                     updates.delete(id);
         const task = (async () => {
             try {
-                return { ok: true, ...await settlements.refresh(payment) };
+                return { ok: true, ...await settlements.refresh(payment, {firstBlockOnly:true}) };
             }
             catch {
                 return { ok: false };
@@ -177,7 +188,8 @@ export function installCheckout(app, { db, auth, assetFor, settlements, webhooks
             balance: refreshed.ok ? formatUnits(refreshed.latest, asset.decimals) : null,
             confirmed_balance: refreshed.ok ? formatUnits(refreshed.checkoutConfirmed, asset.decimals) : null,
             confirmations_required: 1, success_url: status === 'paid' ? (await successUrl(p.merchant_id) || '/pay/' + p.checkout_token + '/confirmed') : null,
-            verification_available: refreshed.ok, payment_uri: uri };
+            verification_available: refreshed.ok, payment_uri: uri,
+            monitoring_active: !['paid','late_payment'].includes(status) && monitorsPayment(p, now()) };
         const delivery = ['paid', 'late_payment'].includes(status) ? webhooks.deliverPaymentConfirmation(p.id).catch(error => {
             console.error('Checkout webhook delivery will retry:', error.code || error.name);
         }) : null;

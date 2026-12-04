@@ -59,8 +59,12 @@ function render(body) {
   state(body.status); countdown();
   if (body.status === 'paid' && body.success_url) location.replace(body.success_url);
 }
+let checkedAt = 0;
 async function refresh() {
-  if (loading || ['paid','late_payment'].includes(payment?.status)) return; loading = true;
+  if (loading || payment?.monitoring_active === false || ['paid','late_payment'].includes(payment?.status)) return;
+  if (payment && Date.now() + offset >= Date.parse(payment.expires_at) && Date.now() - checkedAt < 30_000) return;
+  loading = true;
+  checkedAt = Date.now();
   try {
     const response = await fetch('/api/checkout/' + encodeURIComponent(token), {credentials:'same-origin',cache:'no-store'});
     const body = await response.json();

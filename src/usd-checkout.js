@@ -1,3 +1,4 @@
+import { checkoutFeeRate } from './payment-fees.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { formatUnits, parseUnits } from 'ethers';
 import { paymentCheckoutApi } from './checkout.js';
@@ -22,7 +23,7 @@ function usdCheckoutApi(token) {
     return { session_url: session, select_url: session + '/select' };
 }
 
-export async function installUsdCheckout(app, { db, auth, now, getQuotes, createPayment, safe, paymentTtlMinutes, testnet = false, testAssetId, networkLabel }) {
+export async function installUsdCheckout(app, { db, auth, now, getQuotes, createPayment, safe, paymentTtlMinutes, feeBps, minimumFeeCents, testnet = false, testAssetId, networkLabel }) {
     await db.initializeSqliteSchema(`CREATE TABLE IF NOT EXISTS usd_checkout_sessions(id TEXT PRIMARY KEY,merchant_id TEXT NOT NULL,reference TEXT NOT NULL,usd_cents INTEGER NOT NULL,allowed_assets TEXT NOT NULL,idempotency TEXT NOT NULL,token TEXT NOT NULL UNIQUE,created_at TEXT NOT NULL,expires_at TEXT NOT NULL,asset_id TEXT,amount TEXT,price_units TEXT,price_updated_at TEXT,selected_at TEXT,payment_id TEXT UNIQUE,UNIQUE(merchant_id,idempotency));`);
     const saved = async (id) => {
         const s = await db.prepare('SELECT * FROM usd_checkout_sessions WHERE id=?').get(id);
@@ -35,10 +36,15 @@ export async function installUsdCheckout(app, { db, auth, now, getQuotes, create
         }
         return s;
     };
+    const sessionFeeKey = id => 'usd-checkout-fee-bps:' + id;
+    const rateFor = async s => {
+        const fee = await db.prepare('SELECT value FROM app_meta WHERE key=?').get(sessionFeeKey(s.id));
+        return fee ? Number(fee.value) : feeBps;
+    };
     const precisionKey = id => 'usd_checkout_precision:' + id;
     const originKey = id => 'usd_checkout_origin:' + id;
     const checkoutOrigin = async id => (await db.prepare('SELECT value FROM app_meta WHERE key=?').get(originKey(id)))?.value ?? null;
-    const view = async (s) => ({ id: s.id, merchant_id: s.merchant_id, reference: s.reference, usd_cents: s.usd_cents, allowed_asset_ids: JSON.parse(s.allowed_assets), checkout_url: '/checkout/' + s.token, checkout_api: usdCheckoutApi(s.token), checkout_origin: await checkoutOrigin(s.id), expires_at: s.expires_at, selected_at: s.selected_at, quote: s.asset_id ? { asset_id: s.asset_id, amount: s.amount, price_units: s.price_units, price_updated_at: s.price_updated_at } : null, payment: s.payment_id ? await safe(await db.prepare('SELECT * FROM payments WHERE id=?').get(s.payment_id)) : null });
+    const view = async (s) => ({ id: s.id, merchant_id: s.merchant_id, reference: s.reference, usd_cents: s.usd_cents, fee_bps: await rateFor(s), allowed_asset_ids: JSON.parse(s.allowed_assets), checkout_url: '/checkout/' + s.token, checkout_api: usdCheckoutApi(s.token), checkout_origin: await checkoutOrigin(s.id), expires_at: s.expires_at, selected_at: s.selected_at, quote: s.asset_id ? { asset_id: s.asset_id, amount: s.amount, price_units: s.price_units, price_updated_at: s.price_updated_at } : null, payment: s.payment_id ? await safe(await db.prepare('SELECT * FROM payments WHERE id=?').get(s.payment_id)) : null });
     async function createSession({ merchantId, usd, reference, ids, key, origin = null }) {
         const list = JSON.stringify([...ids].sort());
         const session = await db.serialized('usd-checkout:create:' + merchantId + ':' + key, async () => {
@@ -52,6 +58,8 @@ export async function installUsdCheckout(app, { db, auth, now, getQuotes, create
             await db.prepare('INSERT INTO usd_checkout_sessions(id,merchant_id,reference,usd_cents,allowed_assets,idempotency,token,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)')
                 .run(id, merchantId, reference, usd, list, key, randomBytes(24).toString('hex'), new Date(createdAt).toISOString(), new Date(createdAt + paymentTtlMinutes * 60000).toISOString());
             await db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?)').run(precisionKey(id), 'price-aware');
+            await db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?)')
+                .run(sessionFeeKey(id), String(checkoutFeeRate(feeBps,minimumFeeCents,BigInt(usd))));
             if (origin)
                 await db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?)').run(originKey(id), origin);
             return { id, created: true };
@@ -97,6 +105,7 @@ export async function installUsdCheckout(app, { db, auth, now, getQuotes, create
     }
     const choices = async (s) => {
         const catalog = await getQuotes(s.merchant_id), allowed = JSON.parse(s.allowed_assets);
+        const rate = await rateFor(s);
         const priceAware = await db.prepare('SELECT 1 FROM app_meta WHERE key=?').get(precisionKey(s.id));
         return catalog.data.flatMap(a => {
             if (!allowed.includes(a.id) || !a.enabled || !Number.isInteger(a.decimals) || a.decimals < 0 || a.decimals > 18 || !Number.isFinite(a.price_usd) || a.price_usd <= 0 || a.price_usd > 1e12)
@@ -113,7 +122,7 @@ export async function installUsdCheckout(app, { db, auth, now, getQuotes, create
             const units = ((numerator + quoteDenominator - 1n) / quoteDenominator) * step;
             if (units <= 0n || units >= 2n ** 256n || units * denominator / (10n ** BigInt(a.decimals) * 10n ** 18n) > BigInt(s.usd_cents) + 1n)
                 return [];
-            if (a.network === 'bitcoin' && catalog.fee_bps > 0 && units * BigInt(catalog.fee_bps) / 10000n < 294n)
+            if (a.network === 'bitcoin' && rate > 0 && units * BigInt(rate) / 10000n < 294n)
                 return [];
             return [{ id: a.id, symbol: a.symbol, name: a.name, network: a.network, network_name: a.network_name, price_usd:a.price_usd, amount: formatUnits(units, a.decimals), price_units: price.toString(), price_updated_at: a.price_updated_at }];
         });
@@ -164,7 +173,7 @@ export async function installUsdCheckout(app, { db, auth, now, getQuotes, create
             }
         });
         if (!s.payment_id) {
-            const merchant = await db.prepare('SELECT * FROM merchants WHERE id=?').get(s.merchant_id), result = await createPayment(merchant, { asset_id: s.asset_id, amount: s.amount, reference: s.reference }, 'usd-checkout:' + s.id, s.expires_at);
+            const merchant = await db.prepare('SELECT * FROM merchants WHERE id=?').get(s.merchant_id), result = await createPayment(merchant, { asset_id: s.asset_id, amount: s.amount, reference: s.reference }, 'usd-checkout:' + s.id, s.expires_at, await rateFor(s));
             await db.prepare('UPDATE usd_checkout_sessions SET payment_id=? WHERE id=? AND payment_id IS NULL').run(result.payment.id, s.id);
             s = await saved(s.id);
         }

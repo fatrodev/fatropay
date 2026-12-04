@@ -1,3 +1,4 @@
+import { savedPaymentFeeRate, saveSweptPlatformFee } from './payment-fees.js';
 import { assertDatabaseLease } from './workers.js';
 import { randomUUID } from 'node:crypto';
 import { formatUnits, parseUnits } from 'ethers';
@@ -135,7 +136,7 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
         const satPerKvb = btcSats(estimate.feerate);
         if (satPerKvb <= 0n || satPerKvb > 1000000n)
             throw fail(409, 'Bitcoin fee estimate exceeds the 1000 sat/vB limit');
-        const platformFee = total * BigInt(feeBps) / 10000n;
+        const platformFee = total * BigInt(await savedPaymentFeeRate(db,p.id,feeBps)) / 10000n;
         if (platformFee > 0n && platformFee < DUST)
             throw fail(409, 'Bitcoin platform fee would create dust; use a larger payment');
         const outputs = platformFee > 0n ? 2 : 1;
@@ -227,6 +228,7 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
             for (const row of q.rows)
                 await db.prepare('INSERT INTO bitcoin_sweep_inputs VALUES(?,?,?)').run(row.txid, row.vout, p.id);
             await db.prepare('INSERT INTO sweeps(id,payment_id,raw_tx,tx_hash,status,amount,fee,created_at,amount_units) VALUES(@id,@payment_id,@raw_tx,@tx_hash,@status,@amount,@fee,@created_at,@amount_units)').run(s);
+            await saveSweptPlatformFee(db,p.id,q.platformFee);
             await db.prepare("UPDATE payments SET status='sweeping',settlement_error=NULL WHERE id=?").run(p.id);
         })();
         await broadcast(s);

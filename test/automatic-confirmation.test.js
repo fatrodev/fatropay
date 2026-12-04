@@ -72,3 +72,39 @@ test('checkout broadcasts one sweep at first inclusion and the wallet shows its 
         assert.equal(broadcasts.length, 1);
     } finally { await service.db.close(); }
 });
+
+test('expiry stops automatic checks and reported payments have a 24-hour manual window', async () => {
+    const admin = 'payment-watch-admin-'.repeat(3), cron = 'payment-watch-cron-'.repeat(3);
+    const now = Date.parse('2026-12-03T12:00:00Z');
+    const checked = new Set(), blockTags = [];
+    const service = await createApp({
+        dbPath:':memory:', masterKey:'ab'.repeat(32), adminToken:admin, cronSecret:cron,
+        autoSweep:false, tokens:[], now:()=>now,
+        provider:{getNetwork:async()=>({chainId:1n}),getBlockNumber:async()=>100,
+            getBalance:async (address, tag)=>{checked.add(address);blockTags.push(tag);return 0n;}},
+    });
+    const request = client(service.app);
+    try {
+        const merchant = (await request('/api/admin/merchants',admin,'POST',{name:'Payment watch'})).body;
+        const create = async key => (await request('/api/v1/payments',merchant.api_key,'POST',{amount:'1'},{'idempotency-key':key})).body;
+        const old = await create('old-payment'), recent = await create('recent-payment'), active = await create('active-payment');
+        await service.db.prepare('UPDATE payments SET expires_at=? WHERE id=?').run(new Date(now - 25 * 3600_000).toISOString(),old.id);
+        await service.db.prepare('UPDATE payments SET expires_at=? WHERE id=?').run(new Date(now - 1000).toISOString(),recent.id);
+        checked.clear();
+        blockTags.length = 0;
+        assert.equal((await request('/api/cron/settlements',cron)).status,200);
+        assert.deepEqual(checked,new Set([active.address]));
+        assert.deepEqual(blockTags,['latest']);
+        const publicStatus = await request(recent.checkout_api.status_url,'');
+        assert.equal(publicStatus.body.status,'expired');
+        assert.equal(publicStatus.body.monitoring_active,false);
+        assert.equal(checked.has(recent.address),false);
+        const manual = await request('/api/v1/payments/' + recent.id,merchant.api_key);
+        assert.equal(manual.status,200);
+        assert.ok(checked.has(recent.address));
+        assert.equal((await request('/api/admin/payments/' + recent.id + '/check',admin,'POST',{})).status,200);
+        assert.equal((await request('/api/v1/payments/' + old.id,merchant.api_key)).status,409);
+        assert.equal((await request('/api/admin/payments/' + old.id + '/check',admin,'POST',{})).status,409);
+        assert.equal(checked.has(old.address),false);
+    } finally { await service.db.close(); }
+});

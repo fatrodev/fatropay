@@ -1,4 +1,6 @@
+import { checkoutFeeRate, savedPaymentFeeRate, savePaymentFeeRate } from './payment-fees.js';
 import { installWalletSwaps } from './wallet-swaps.js';
+import { canCheckReportedPayment } from './chain-utils.js';
 import { installAssetSwaps } from './asset-swaps.js';
 import { installQieSwaps } from './qie-swaps.js';
 import { paymentQrSvg } from './qr.js';
@@ -26,7 +28,7 @@ import { databaseRateLimit } from './rate-limits.js';
 import { installWorkerRoutes } from './workers.js';
 import { sqliteDatabase } from './database.js';
 import { randomBytes, randomUUID, createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { Wallet, formatEther, formatUnits, getAddress } from 'ethers';
+import { Wallet, formatEther, formatUnits, getAddress, parseUnits } from 'ethers';
 import { vault } from './vault.js';
 import { installAuth } from './auth.js';
 import { assetRegistry, amountUnits } from './assets.js';
@@ -56,7 +58,7 @@ async function addColumn(db, table, name, definition) {
     if (!(await db.prepare(`PRAGMA table_info(${table})`).all()).some(column => column.name === name))
         await db.initializeSqliteSchema(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
 }
-export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, oneInchApiKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
+export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, oneInchApiKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
     if (!Number.isInteger(paymentTtlMinutes) || paymentTtlMinutes < 5 || paymentTtlMinutes > 1440)
         throw Error('Payment TTL must be between 5 and 1440 minutes');
     if (!adminToken || adminToken.length < 32)
@@ -75,6 +77,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         throw Error('Invalid Bitcoin confirmation configuration');
     if (!Number.isInteger(confirmations) || confirmations < 1 || !Number.isInteger(feeBps) || feeBps < 0 || feeBps > 1000)
         throw Error('Invalid confirmation or fee configuration');
+    if (!Number.isInteger(minimumFeeCents) || minimumFeeCents < 0 || minimumFeeCents > 10)
+        throw Error('Minimum platform fee must be between 0 and 10 US cents');
     const assets = assetRegistry(tokens, environment), keys = vault(masterKey);
     let db = database;
     if (!db) {
@@ -193,14 +197,15 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     });
     const safe = async (p) => {
         const asset = assetFor(p);
+        const paymentFeeBps = await savedPaymentFeeRate(db,p.id,feeBps);
         const saved = await db.prepare('SELECT id,payment_id,status,tx_hash,amount,amount_units,fee,raw_tx FROM sweeps WHERE payment_id=?').get(p.id);
         const settled = saved ? { id: saved.id, payment_id: saved.payment_id, status: saved.status, transaction_hash: saved.tx_hash, amount: saved.amount, amount_units: saved.amount_units, network_fee: saved.fee, destination: assetNetwork(asset).family === 'evm' ? settlements.sweepDestination(saved.raw_tx, asset) : await assignedWallet(p.merchant_id, asset.network) } : null;
         return { settlement: settled, id: p.id, expires_at: p.expires_at, checkout_status: checkoutState(p, now()), checkout_url: '/pay/' + p.checkout_token, merchant_id: p.merchant_id, reference: p.reference, amount: formatUnits(p.amount, asset.decimals),
             checkout_api: paymentCheckoutApi(p.checkout_token), address: p.address, status: p.status, created_at: p.created_at, currency: asset.symbol, asset_id: asset.id, token_contract: asset.contract,
             token_decimals: asset.decimals, logo: asset.logo, chain_id: asset.chain_id, network: asset.network, network_name: asset.network_name, settlement_error: p.settlement_error,
             settlement_wallet: await assignedWallet(p.merchant_id, asset.network),
-            platform_fee: formatUnits(BigInt(p.amount) * BigInt(feeBps) / 10000n, asset.decimals),
-            ...(asset.symbol === 'ETH' ? { platform_fee_eth: formatEther(BigInt(p.amount) * BigInt(feeBps) / 10000n) } : {}) };
+            fee_bps: paymentFeeBps, platform_fee: formatUnits(BigInt(p.amount) * BigInt(paymentFeeBps) / 10000n, asset.decimals),
+            ...(asset.symbol === 'ETH' ? { platform_fee_eth: formatEther(BigInt(p.amount) * BigInt(paymentFeeBps) / 10000n) } : {}) };
     };
     const webhooks = await webhookService({ db, keys, now, ...webhookOptions });
     const app = express();
@@ -320,8 +325,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         })();
         res.status(201).json({ id, name: req.body.name.trim(), wallet: (await wallets.get(id, primaryNetwork)).address, api_key: apiKey });
     });
-    app.get('/api/v1/merchant', auth, async (req, res) => res.json({ id: req.merchant.id, name: req.merchant.name, wallet: (await wallets.get(req.merchant.id, primaryNetwork)).address, wallets: Object.fromEntries(await Promise.all(activeNetworks.map(async (n) => [n.id, await assignedWallet(req.merchant.id, n.id)]))), fee_bps: feeBps }));
-    app.get('/api/v1/assets', auth, (req, res) => res.json({ chain_id: chainId, network: networkLabel, networks: activeNetworks, checkout_duration_minutes: paymentTtlMinutes, data: assets.map(asset => ({ ...asset, enabled:chainEnabled(asset.network) })) }));
+    app.get('/api/v1/merchant', auth, async (req, res) => res.json({ id: req.merchant.id, name: req.merchant.name, wallet: (await wallets.get(req.merchant.id, primaryNetwork)).address, wallets: Object.fromEntries(await Promise.all(activeNetworks.map(async (n) => [n.id, await assignedWallet(req.merchant.id, n.id)]))), fee_bps: feeBps, minimum_fee_usd_cents: minimumFeeCents }));
+    app.get('/api/v1/assets', auth, (req, res) => res.json({ chain_id: chainId, network: networkLabel, networks: activeNetworks, checkout_duration_minutes: paymentTtlMinutes, fee_bps: feeBps, minimum_fee_usd_cents: minimumFeeCents, data: assets.map(asset => ({ ...asset, enabled:chainEnabled(asset.network) })) }));
     const getQuotes = async (merchantId) => {
         let prices = {};
         try {
@@ -403,15 +408,15 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         if (!address) throw fail(404, 'Receiving address unavailable');
         res.type('image/svg+xml').send(paymentQrSvg(address));
     });
-    const walletActivity = walletHistory({ assignedWallet, legacyWallet:async (merchant, network) => (await wallets.legacy(merchant, network))?.address, rpc, bitcoinProvider:bitcoinBackend === 'core' ? bitcoinProvider : null,
+    const walletActivity = walletHistory({ db, assignedWallet, legacyWallet:async (merchant, network) => (await wallets.legacy(merchant, network))?.address, rpc, bitcoinProvider:bitcoinBackend === 'core' ? bitcoinProvider : null,
         bitcoinIndex:bitcoinAlchemyRpc, bchIndex:bchRpc, solanaRpc, tronRpc:httpRpc(tronUrl,{headers:tronApiKey ? {'TRON-PRO-API-KEY':tronApiKey} : {}}),
         confirmations, bitcoinConfirmations, now });
     installWalletTransactions(app, { db, requireSession, assets, chainEnabled, walletActivity, assignedWallet, withdrawals });
     installTokenDetails(app, { db, requireSession, assets, priceHistory, priceHistorySource, walletActivity, assignedWallet, sweepDestination:settlements.sweepDestination });
     app.get('/api/v1/wallet',auth,async(req,res)=>res.json(await walletView(req.merchant.id)));
     app.get('/api/v1/payments', auth, async (req, res) => res.json({ data: await Promise.all((await db.prepare('SELECT * FROM payments WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100').all(req.merchant.id)).map(safe)) }));
-    const createPayment = (merchant, body, idem, expiresAt) => db.serialized(`payment:${merchant.id}:${idem}`, () => createPaymentLocked(merchant, body, idem, expiresAt));
-    const createPaymentLocked = async (merchant, body, idem, expiresAt) => {
+    const createPayment = (merchant, body, idem, expiresAt, quotedRate) => db.serialized(`payment:${merchant.id}:${idem}`, () => createPaymentLocked(merchant, body, idem, expiresAt, quotedRate));
+    const createPaymentLocked = async (merchant, body, idem, expiresAt, quotedRate) => {
         const currency = body.currency ?? 'ETH';
         const matches = assets.filter(a => a.symbol === currency && (!body.network || a.network === body.network));
         const asset = body.asset_id ? assets.find(a => a.id === body.asset_id) : matches.length === 1 ? matches[0] : null;
@@ -458,12 +463,22 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             address = w.address;
             cipher = keys.encrypt(w.privateKey, `${merchant.id}:${id}`);
         }
+        let paymentRate = quotedRate ?? feeBps;
+        if (quotedRate === undefined && minimumFeeCents) {
+            const quote = (await getQuotes(merchant.id)).data.find(entry => entry.id === asset.id);
+            if (quote?.price_usd > 0 && quote.price_usd <= 1e12) {
+                const priceUnits = parseUnits(quote.price_usd.toFixed(18), 18);
+                const valueCents = BigInt(amount) * priceUnits * 100n / 10n ** BigInt(18 + asset.decimals);
+                if (priceUnits > 0n) paymentRate = checkoutFeeRate(feeBps, minimumFeeCents, valueCents);
+            }
+        }
         await db.prepare('INSERT INTO payments(id,merchant_id,reference,amount,address,key_cipher,created_at,idempotency,currency,token_contract,token_decimals,network,chain_id,checkout_token,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
             .run(id, merchant.id, reference, amount, address, cipher, new Date(now()).toISOString(), idem, asset.symbol, asset.contract, asset.decimals, asset.network, asset.chain_id, randomBytes(24).toString('hex'), expiresAt || new Date(now() + paymentTtlMinutes * 60000).toISOString());
+        await savePaymentFeeRate(db,id,paymentRate);
         return { payment: await safe(await db.prepare('SELECT * FROM payments WHERE id=?').get(id)), created: true };
     };
     app.post('/api/v1/payments', auth, async (req, res) => { const result = await createPayment(req.merchant, req.body, req.get('Idempotency-Key')); res.status(result.created ? 201 : 200).json(result.payment); });
-    const { createSession, readSession } = await installUsdCheckout(app, { db, auth, now, getQuotes, createPayment, safe, paymentTtlMinutes, testnet, testAssetId:testnet ? assets[0].id : null, networkLabel });
+    const { createSession, readSession } = await installUsdCheckout(app, { db, auth, now, getQuotes, createPayment, safe, paymentTtlMinutes, feeBps, minimumFeeCents, testnet, testAssetId:testnet ? assets[0].id : null, networkLabel });
     await installInvoices(app, { db, now, requireSession, createSession, readSession, paymentBalances: p => settlements.balances(p.address, assetFor(p)), alerts, testnet, availableAssets: () => assets.filter(asset => chainEnabled(asset.network)) });
     const schedules = await installTransferSchedules(app, {
         db, requireSession, requireTransactionPin, authorizeTransaction, alerts, withdrawals, now,
@@ -475,7 +490,10 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         availableAssets: () => assets.filter(asset => chainEnabled(asset.network))
     });
     app.get('/api/v1/payments/:id', auth, async (req, res) => {
-        const { payment: p, latest, confirmed } = await settlements.refresh(await payment(req)), asset = assetFor(p);
+        const existing = await payment(req);
+        if (!canCheckReportedPayment(existing, now()))
+            throw fail(409, 'The 24-hour manual check window has ended. Contact support if a deposit was reported.');
+        const { payment: p, latest, confirmed } = await settlements.refresh(existing), asset = assetFor(p);
         res.json({ ...await safe(p), balance: formatUnits(latest, asset.decimals), confirmed_balance: formatUnits(confirmed, asset.decimals),
             ...(asset.symbol === 'ETH' ? { balance_eth: formatEther(latest), confirmed_balance_eth: formatEther(confirmed) } : {}), confirmations_required: ['bitcoin', 'bitcoincash'].includes(asset.network) ? bitcoinConfirmations : assetNetwork(asset).family === 'evm' ? confirmations : 1 });
     });

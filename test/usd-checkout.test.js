@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { keccak256, parseEther, Transaction } from 'ethers';
 import { createApp } from '../src/app.js';
 import { client } from './helpers/client.js';
 test('USD checkout keeps merchant credentials private, quotes tokens and creates one immutable payment', async () => {
@@ -135,5 +136,51 @@ test('new USD orders round stablecoins to cents and BNB by its price while old s
         await service.db.prepare('DELETE FROM app_meta WHERE key=?').run('usd_checkout_precision:'+created.body.id);
         const oldQuote = (await request(session_url,'')).body.assets.find(asset=>asset.symbol==='BNB');
         assert.equal(oldQuote.amount,'0.020566666666666667');
+    } finally { await service.db.close(); }
+});
+
+test('small checkout fees are quoted, locked, and used for settlement', async () => {
+    const admin = 'small-payment-admin-'.repeat(3), at = Date.now();
+    const broadcasts = [];
+    const service = await createApp({
+        dbPath:':memory:', masterKey:'ab'.repeat(32), adminToken:admin,
+        tokens:[], minimumFeeCents:2, now:()=>at,
+        priceFeed:async()=>({'ethereum:ETH':{usd:2000,updated_at:new Date(at).toISOString()}}),
+        provider:{getNetwork:async()=>({chainId:1n}),getBlockNumber:async()=>100,
+            getBalance:async()=>parseEther('0.0005'),getFeeData:async()=>({gasPrice:1000000000n}),
+            getTransactionCount:async()=>0,
+            broadcastTransaction:async raw=>{broadcasts.push(raw);return {hash:keccak256(raw)};}},
+    });
+    const request = client(service.app);
+    try {
+        const {body:merchant} = await request('/api/admin/merchants',admin,'POST',{name:'Pricing test'});
+        const create = (cents, key = 'tier-' + cents) => request('/api/v1/checkout-sessions',merchant.api_key,'POST',
+            {usd_cents:cents,reference:'Pricing',allowed_asset_ids:['ethereum:ETH']},{'idempotency-key':key});
+        const small = (await create(100)).body;
+        assert.equal(small.fee_bps,200);
+        assert.equal((await create(200)).body.fee_bps,100);
+        assert.equal((await create(400)).body.fee_bps,50);
+        assert.equal((await create(1000)).body.fee_bps,50);
+        assert.equal((await create(2000)).body.fee_bps,50);
+        assert.equal((await create(100)).body.id,small.id);
+        const publicPath = small.checkout_api.session_url;
+        const option = (await request(publicPath,'')).body.assets[0];
+        assert.equal(option.amount,'0.0005');
+        const selected = await request(publicPath + '/select','','POST',{asset_id:option.id,price_units:option.price_units});
+        assert.equal(selected.status,200);
+        const { payment } = (await request('/api/v1/checkout-sessions/' + small.id,merchant.api_key)).body;
+        assert.equal(payment.fee_bps,200);
+        assert.equal(payment.platform_fee,'0.00001');
+        const fees = await request('/api/v1/payments/' + payment.id + '/fees',merchant.api_key);
+        assert.equal(fees.status,200);
+        assert.equal(fees.body.platform_fee,'0.00001');
+        const sweep = await request('/api/v1/payments/' + payment.id + '/sweep',merchant.api_key,'POST',{});
+        assert.equal(sweep.status,202);
+        assert.equal(Transaction.from(broadcasts[0]).value,parseEther('0.000469'));
+        const reserved = await service.db.prepare('SELECT value FROM app_meta WHERE key=?').get('sweep-platform-fee:' + payment.id);
+        assert.equal(reserved.value,parseEther('0.00001').toString());
+        const direct = await request('/api/v1/payments',merchant.api_key,'POST',{amount:'0.0005'},{'idempotency-key':'direct-small'});
+        assert.equal(direct.body.fee_bps,200);
+        assert.equal(direct.body.platform_fee,'0.00001');
     } finally { await service.db.close(); }
 });

@@ -4,6 +4,8 @@ import { filterWalletDeposits } from './wallet-history.js';
 
 const lookbackMs = 7 * 86400000;
 const cursorKey = 'wallet_deposit_alert_cursor';
+const lastScanKey = 'wallet_deposit_alert_last_scan';
+const scanIntervalMs = 3 * 60_000;
 
 export function walletDepositAlerts({ db, assets, enabled, walletActivity, alerts, now = Date.now }) {
     const byNetwork = new Map();
@@ -31,8 +33,11 @@ export function walletDepositAlerts({ db, assets, enabled, walletActivity, alert
 
     async function tick({ budgetMs = 10000 } = {}) {
         if (!byNetwork.size) return;
-        const started = Date.now(), cutoff = now() - lookbackMs;
-        const saved = await db.prepare('SELECT value FROM app_meta WHERE key=?').get(cursorKey);
+        const started = Date.now(), scanTime = now(), cutoff = scanTime - lookbackMs;
+        const read = db.prepare('SELECT value FROM app_meta WHERE key=?');
+        const lastScan = await read.get(lastScanKey);
+        if (lastScan && scanTime - Number(lastScan.value) < scanIntervalMs) return;
+        const saved = await read.get(cursorKey);
         const [merchant, network] = saved ? JSON.parse(saved.value) : ['', ''];
         const ids = [...byNetwork.keys()];
         const evm = ids.filter(id => networks[id].family === 'evm' && !networks[id].testnet);
@@ -56,8 +61,11 @@ export function walletDepositAlerts({ db, assets, enabled, walletActivity, alert
             const last = batch.at(-1);
             cursor = [last.merchant_id,last.network];
         }
-        await db.prepare('INSERT INTO app_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
-            .run(cursorKey,JSON.stringify(cursor));
+        const save = db.prepare('INSERT INTO app_meta (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value');
+        await db.transaction(async () => {
+            await save.run(cursorKey,JSON.stringify(cursor));
+            await save.run(lastScanKey,String(scanTime));
+        })();
     }
 
     return { tick };

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="F-ADMIN">
+  <rect width="512" height="512" fill="#080a09"/>
+  <path fill="none" stroke="#293326" stroke-width="4" d="M116 52h280c35 0 64 29 64 64v280c0 35-29 64-64 64H116c-35 0-64-29-64-64V116c0-35 29-64 64-64Z"/>
+  <path fill="none" stroke="#d8fc71" stroke-width="11" d="m256 94 120 120-120 120-120-120Z"/>
+  <path fill="#d8fc71" d="M223 157h76v23h-50v25h40v23h-40v43h-26Z"/>
+  <text x="256" y="399" text-anchor="middle" fill="#f2f6ef" font-family="DejaVu Sans,sans-serif" font-size="49" font-weight="700" letter-spacing="3">F-ADMIN</text>
+</svg>

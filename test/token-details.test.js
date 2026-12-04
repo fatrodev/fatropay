@@ -157,7 +157,8 @@ test('the background worker emails a confirmed wallet deposit once without a das
         INSERT INTO sweeps VALUES('payment','checkout-sweep');
         INSERT INTO withdrawals VALUES('merchant','ethereum','wallet-withdrawal');
     `);
-    const messages = [], clock = Date.parse('2026-11-26T12:00:00.000Z');
+    const messages = [];
+    let clock = Date.parse('2026-11-26T12:00:00.000Z');
     const asset = {id:'ethereum:USDC',network:'ethereum',symbol:'USDC',decimals:6};
     const alerts = await emailAlerts(db,{now:()=>clock,sendAccountEmail:async mail=>messages.push(mail)});
     const receipt = {transaction_hash:'direct-wallet-payment',amount:'2500000',created_at:new Date(clock-1000).toISOString()};
@@ -180,7 +181,14 @@ test('the background worker emails a confirmed wallet deposit once without a das
         await alerts.tick();
         assert.deepEqual(messages,[]);
         confirmed = true;
-        for (let i=0;i<4;i++) {await deposits.tick();await alerts.tick();}
+        await deposits.tick();
+        await alerts.tick();
+        assert.deepEqual(messages, []);
+        for (let i=0;i<4;i++) {
+            clock += 3 * 60_000;
+            await deposits.tick();
+            await alerts.tick();
+        }
         assert.equal(messages.length,1);
         assert.equal(messages[0].email,'user@example.invalid');
         assert.match(messages[0].subject,/received USDC/);
@@ -208,4 +216,42 @@ test('EVM wallet history returns deposits on both the shared and previous networ
     assert.deepEqual(seen,new Set([primary,legacy]));
     assert.equal(new Set(rows.map(row=>row.id)).size,2);
     assert.deepEqual(rows.map(({destination,amount})=>[destination,amount]),[[primary,'1'],[legacy,'2']]);
+});
+
+test('wallet history shares a durable snapshot and reconciles recent blocks incrementally', async () => {
+    const db = sqliteDatabase(new Database(':memory:'));
+    await db.exec('CREATE TABLE app_meta(key TEXT PRIMARY KEY,value TEXT)');
+    try {
+        const address = '0x' + '1'.repeat(40);
+        const sender = '0x' + '2'.repeat(40);
+        const asset = {id:'ethereum:ETH',network:'ethereum'};
+        const hash = character => '0x' + character.repeat(64);
+        const time = Date.parse('2026-12-03T12:00:00Z');
+        let clock = time, tip = 500;
+        const reads = [];
+        const record = (character, block) => ({
+            hash:hash(character), uniqueId:character, category:'external',
+            from:sender, to:address, blockNum:'0x' + block.toString(16),
+            rawContract:{value:'0x1'}, metadata:{blockTimestamp:new Date(time).toISOString()},
+        });
+        let transfers = [record('a',500), record('b',300)];
+        const options = { db, assignedWallet:async()=>address, now:()=>clock, confirmations:12,
+            rpc:async()=>({getBlockNumber:async()=>tip,send:async (_, [filter])=>{
+                reads.push(filter.fromBlock);
+                return {transfers:transfers.filter(row=>Number(row.blockNum)>=Number(filter.fromBlock))};
+            }})
+        };
+        const first = walletHistory(options), otherInstance = walletHistory(options);
+        const initial = await first(asset,'merchant');
+        assert.deepEqual(initial.map(row=>row.status),['confirming','confirmed']);
+        assert.deepEqual(await otherInstance(asset,'merchant'),initial);
+        assert.deepEqual(reads,['0x0']);
+        clock += 91_000;
+        tip = 520;
+        transfers = [record('c',520), record('b',300)];
+        const updated = await otherInstance(asset,'merchant');
+        assert.deepEqual(reads,['0x0','0x174']);
+        assert.deepEqual(updated.map(row=>row.transaction_hash),[hash('c'),hash('b')]);
+        assert.deepEqual(updated.map(row=>row.status),['confirming','confirmed']);
+    } finally { await db.close(); }
 });

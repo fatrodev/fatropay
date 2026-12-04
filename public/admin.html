@@ -1,15 +1,139 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Admin payments · Fatropay</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/icons.css"><link rel="stylesheet" href="/admin.css"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="stylesheet" href="/support-chat.css"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head><body><main class="wallet-shell premium-wallet admin-shell"><header class="wallet-header"><a class="logo" href="/">◈ fatropay</a><span class="badge">ADMIN CONTROL</span></header><section class="wallet-home"><div class="greeting"><h1>Admin operations</h1><button id="admin-lock" class="secondary" type="button" hidden>Lock</button></div><form id="admin-login"><label for="admin-token">Admin token</label><input type="password" id="admin-token" autocomplete="off" required><button id="admin-unlock">Unlock admin controls</button></form><div id="admin-controls" hidden>
-<div class="support-admin-entry"><button class="secondary" id="support-open" type="button" aria-haspopup="dialog">Support inbox</button></div>
-<section aria-label="Fee wallet"><article class="balance-card"><div class="balance-label"><span>Fee wallet balance</span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#wallet"></use></svg></div><strong id="admin-portfolio">—</strong><span class="balance-currency">Estimated value in USD</span><p id="admin-wallet-status" role="status"></p></article>
-<div class="wallet-actions"><button type="button" id="admin-withdraw-open"><span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></span>Withdraw</button><button type="button" id="admin-receive-open"><span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-down-left"></use></svg></span>Receive</button><button type="button" id="admin-wallet-refresh"><span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#refresh"></use></svg></span>Refresh</button><button type="button" id="admin-scan-open"><span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#grid"></use></svg></span>Reconcile</button></div>
-<div class="section-head"><h2>Received fees</h2></div><div id="admin-assets" class="asset-list"></div><button id="admin-assets-more" class="secondary assets-more" type="button" hidden>More</button>
-</section>
-<div class="admin-workspace"><section class="admin-panel" aria-labelledby="admin-transfer-title"><h2 id="admin-transfer-title">Transfers</h2><div id="admin-transfer-history" class="admin-transfer-list" tabindex="0" aria-label="Transfer history"></div></section>
-/div>
-<section class="admin-panel admin-payment-panel" aria-labelledby="admin-payment-title"><h2 id="admin-payment-title">Payment control</h2>
-<form id="admin-search"><div><label for="search">Payment ID, deposit address, reference or merchant ID</label><input id="search" maxlength="200" type="search"></div><button>Find payments</button></form><p class="muted">Latest 100 matches. Check reports any received amount, including underpayments and overpayments. It does not approve underpayments or move funds.</p><div class="table-wrap activity-table admin-activity-table"><table><thead><tr><th>Payment / Address</th><th>Requested / Window</th><th>Actions</th></tr></thead><tbody id="admin-payments"></tbody></table></div></section></div><p id="admin-message" role="status"></p></section></main><dialog id="admin-check-dialog" class="wallet-modal" aria-labelledby="admin-check-title"><h2 id="admin-check-title">Received funds</h2><section id="admin-check" class="payment-detail" aria-live="polite"></section><form method="dialog"><button class="secondary" autofocus>Close</button></form></dialog><dialog id="admin-recovery" class="wallet-modal" aria-labelledby="admin-recovery-title"><h2 id="admin-recovery-title">Admin payment recovery</h2><p id="admin-recovery-address"></p><p class="muted">This key controls the payment deposit address. Automatic sweep continues. The key hides after 60 seconds, when you close this dialog, or leave this tab.</p><label for="admin-recovery-key">Private key</label><textarea id="admin-recovery-key" readonly spellcheck="false" rows="4"></textarea><button type="button" id="admin-recovery-copy">Copy key</button><form method="dialog"><button class="secondary">Close</button></form></dialog><dialog id="admin-receive-dialog" class="wallet-modal" aria-labelledby="admin-receive-title"><h2 id="admin-receive-title">Receive fees and network gas</h2><label for="admin-receive-network">Network</label><select data-token-picker id="admin-receive-network"></select><code id="admin-receive-address" class="recovery-address"></code><button id="admin-receive-copy" type="button">Copy address</button><form method="dialog"><button class="secondary">Close</button></form></dialog>
-<dialog id="admin-withdraw-dialog" class="wallet-modal" aria-labelledby="admin-withdraw-title"><h2 id="admin-withdraw-title">Withdraw from fee wallet</h2><form id="admin-withdraw-form"><label for="admin-withdraw-asset">Token and network</label><select data-token-picker id="admin-withdraw-asset" required></select><label for="admin-withdraw-destination">Recipient address</label><input id="admin-withdraw-destination" required autocomplete="off"><label for="admin-withdraw-amount">Amount</label><input id="admin-withdraw-amount" required inputmode="decimal"><button>Review withdrawal</button></form><section id="admin-withdraw-review" class="payment-detail" hidden></section><button id="admin-withdraw-confirm" type="button" hidden>Authorize withdrawal</button><p id="admin-withdraw-message" role="status"></p><form method="dialog"><button class="secondary">Close</button></form></dialog>
-<dialog id="admin-scan-dialog" class="wallet-modal admin-scan-modal" aria-labelledby="admin-scan-title"><h2 id="admin-scan-title">Reconcile payment addresses</h2><p class="muted">Sweep All checks each address on its first pass. Repeat passes check active requests and requests that expired within the past 24 hours. Use the Sweep button on an individual payment to handle a later deposit.</p><div class="wallet-buttons"><button id="admin-scan-start" type="button">Scan all addresses</button><button id="admin-sweep-start" type="button">Sweep All</button><button id="admin-scan-stop" type="button" class="secondary" disabled>Stop</button></div><p id="admin-scan-status" role="status"></p><div id="admin-scan-results" aria-live="polite"></div><form method="dialog"><button class="secondary">Close</button></form></dialog>
+<!doctype html>
+<html lang="en" class="merchant-dashboard-root">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="theme-color" content="#080a09">
+    <meta name="apple-mobile-web-app-title" content="F-ADMIN">
+    <title>F-ADMIN · Fatropay</title>
+    <link rel="icon" href="/brand/fatropay-admin.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/brand/fatropay-admin-180.png" sizes="180x180">
+    <link rel="manifest" href="/admin.webmanifest">
+    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="/icons.css">
+    <link rel="stylesheet" href="/mobile.css">
+    <link rel="stylesheet" href="/wallet-token.css?v=admin-wallet">
+    <link rel="stylesheet" href="/token-picker.css?v=stacked-tokens">
+    <link rel="stylesheet" href="/support-chat.css">
+    <link rel="stylesheet" href="/admin.css?v=withdrawal-source">
+</head>
+<body class="merchant-dashboard admin-dashboard">
+<p id="wallet-pull-status" class="sr-only" role="status"></p>
+<main class="wallet-shell premium-wallet admin-shell">
+    <header class="wallet-header">
+        <a class="logo" href="/">◈ fatropay</a>
+        <div class="header-actions">
+            <span class="badge">Admin</span>
+            <button id="admin-lock" class="icon-button" type="button" hidden>Lock</button>
+        </div>
+    </header>
+    <div class="wallet-pull-anchor"><div id="wallet-pull-indicator" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 40 40" focusable="false"><g class="wallet-pull-logo-outline" fill="currentColor"><path d="M20 2.6 37.4 20 34.6 20 20 5.4Z"/><path d="M37.4 20 20 37.4 20 34.6 34.6 20Z"/><path d="M20 37.4 2.6 20 5.4 20 20 34.6Z"/><path d="M2.6 20 20 2.6 20 5.4 5.4 20Z"/></g><path class="wallet-pull-logo-center" d="M20 11.5 28.5 20 20 28.5 11.5 20Z" fill="currentColor"/></svg></div></div>
+    <div class="wallet-pull-content wallet-home">
+        <div class="greeting"><h1>Admin wallet</h1></div>
+        <form id="admin-login" class="admin-card">
+            <label for="admin-token">Admin token</label>
+            <input type="password" id="admin-token" autocomplete="off" required>
+            <button id="admin-unlock" type="submit">Unlock admin</button>
+        </form>
+        <div id="admin-controls" hidden>
+            <article class="balance-card">
+                <div class="balance-label">
+                    <span>Fee wallet balance</span>
+                    <button id="admin-balance-visibility" class="balance-visibility" type="button" aria-label="Hide balances" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#eye"></use></svg></button>
+                </div>
+                <strong id="portfolio">—</strong>
+                <span class="balance-currency">Estimated value in USD</span>
+                <p id="wallet-status" role="status"></p>
+            </article>
+            <div class="wallet-actions" role="group" aria-label="Admin wallet controls">
+                <button type="button" id="admin-withdraw-open"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#arrow-up-right"></use></svg></span>Withdraw</button>
+                <button type="button" id="admin-receive-open"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#arrow-down-left"></use></svg></span>Receive</button>
+                <button type="button" id="admin-scan-open"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#grid"></use></svg></span>Reconcile</button>
+                <button type="button" id="support-open" aria-haspopup="dialog"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#chat"></use></svg></span>Support inbox</button>
+            </div>
+            <div class="wallet-tabs" role="tablist" aria-label="Admin wallet activity">
+                <button type="button" id="tab-assets" role="tab" aria-selected="true" aria-controls="panel-assets" data-wallet-tab="assets" tabindex="0">Assets</button>
+                <button type="button" id="tab-payments" role="tab" aria-selected="false" aria-controls="panel-payments" data-wallet-tab="payments" tabindex="-1">Payments</button>
+                <button type="button" id="tab-transfers" role="tab" aria-selected="false" aria-controls="panel-transfers" data-wallet-tab="transfers" tabindex="-1">Transactions</button>
+            </div>
+            <section id="panel-assets" role="tabpanel" aria-labelledby="tab-assets">
+                <div class="section-head"><h2>Your assets</h2><span id="asset-count" class="muted"></span></div>
+                <div id="assets" class="asset-list"></div>
+                <button id="assets-more" class="secondary assets-more" type="button" aria-controls="assets" aria-expanded="false" hidden><span id="assets-more-label">More</span><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#chevron-down"></use></svg></button>
+            </section>
+            <section id="panel-payments" role="tabpanel" aria-labelledby="tab-payments" hidden>
+                <div class="section-head"><h2>Payment control</h2></div>
+                <p class="muted">For reported payments, use Check received funds within 24 hours of expiry. Use the individual sweep action for older deposits.</p>
+                <form id="admin-search">
+                    <div><label for="search">Payment ID, deposit address, reference or merchant ID</label><input id="search" maxlength="200" type="search"></div>
+                    <button type="submit">Find payments</button>
+                </form>
+                <div class="table-wrap activity-table admin-activity-table">
+                    <table>
+                        <thead><tr><th scope="col">Payment / Address</th><th scope="col">Requested / Window</th><th scope="col">Actions</th></tr></thead>
+                        <tbody id="admin-payments"></tbody>
+                    </table>
+                </div>
+            </section>
+            <section id="panel-transfers" role="tabpanel" aria-labelledby="tab-transfers" hidden>
+                <div class="section-head"><h2>Fee wallet transactions</h2><button id="admin-wallet-refresh" class="secondary" type="button">Refresh</button></div>
+                <div id="admin-transfer-history" class="admin-transfer-list" aria-label="Transfer history"></div>
+            </section>
+        </div>
+        <p id="admin-message" class="global-message" role="status"></p>
+    </div>
+    <footer><span>◈ fatropay</span><span>Admin</span></footer>
+</main>
+<dialog id="admin-asset-dialog" class="wallet-modal" aria-labelledby="admin-asset-title">
+    <div class="modal-heading">
+        <div class="token-page-identity"><img id="admin-asset-logo" alt="" width="40" height="40"><h2 id="admin-asset-title"></h2></div>
+        <form method="dialog"><button class="close-modal" aria-label="Close asset details"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form>
+    </div>
+    <div id="admin-asset-networks" class="token-networks" role="group" aria-label="Token network"></div>
+    <dl id="admin-asset-details" class="token-details"></dl>
+    <div class="token-actions">
+        <button id="admin-asset-receive" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-down-left"></use></svg>Receive</button>
+        <button id="admin-asset-withdraw" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg>Withdraw</button>
+    </div>
+</dialog>
+<dialog id="admin-check-dialog" class="wallet-modal" aria-labelledby="admin-check-title"><div class="modal-heading"><h2 id="admin-check-title">Received funds</h2><form method="dialog"><button class="close-modal" aria-label="Close received funds"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form></div><section id="admin-check" class="payment-detail" aria-live="polite"></section></dialog><dialog id="admin-recovery" class="wallet-modal" aria-labelledby="admin-recovery-title"><div class="modal-heading"><h2 id="admin-recovery-title">Admin payment recovery</h2><form method="dialog"><button class="close-modal" aria-label="Close admin payment recovery"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form></div><p id="admin-recovery-address"></p><p class="muted">This key controls the payment deposit address. Automatic sweep continues. The key hides after 60 seconds, when you close this dialog, or leave this tab.</p><label for="admin-recovery-key">Private key</label><textarea id="admin-recovery-key" readonly spellcheck="false" rows="4"></textarea><button type="button" id="admin-recovery-copy">Copy key</button></dialog><dialog id="admin-receive-dialog" class="wallet-modal" aria-labelledby="admin-receive-title"><div class="modal-heading"><h2 id="admin-receive-title">Receive fees and network gas</h2><form method="dialog"><button class="close-modal" aria-label="Close receive fees and network gas"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form></div><label for="admin-receive-network">Network</label><select data-token-picker id="admin-receive-network"></select><code id="admin-receive-address" class="recovery-address"></code><button id="admin-receive-copy" type="button">Copy address</button></dialog>
+<dialog id="admin-withdraw-dialog" class="wallet-modal" aria-labelledby="admin-withdraw-title">
+    <div class="modal-heading">
+        <h2 id="admin-withdraw-title">Withdraw from fee wallet</h2>
+        <form method="dialog"><button class="close-modal" aria-label="Close withdrawal"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form>
+    </div>
+    <form id="admin-withdraw-form">
+        <div>
+            <label for="admin-withdraw-asset">Token and network</label>
+            <select data-token-picker id="admin-withdraw-asset" required></select>
+        </div>
+        <div id="admin-withdraw-source-options" hidden>
+            <div class="admin-source-label" id="admin-source-title">Send from</div>
+            <div class="admin-source-switch" role="group" aria-labelledby="admin-source-title">
+                <button id="admin-source-current" type="button" aria-pressed="true">Current wallet</button>
+                <button id="admin-source-previous" type="button" aria-pressed="false">Previous wallet</button>
+            </div>
+        </div>
+        <div id="admin-withdraw-source-details" class="admin-source-details" hidden>
+            <span id="admin-withdraw-source-balance"></span>
+            <code id="admin-withdraw-source-address"></code>
+        </div>
+        <div>
+            <label for="admin-withdraw-destination">Recipient address</label>
+            <input id="admin-withdraw-destination" required autocomplete="off">
+        </div>
+        <div>
+            <label for="admin-withdraw-amount">Amount</label>
+            <input id="admin-withdraw-amount" required inputmode="decimal">
+        </div>
+        <button type="submit">Review withdrawal</button>
+    </form>
+    <section id="admin-withdraw-review" class="payment-detail" hidden></section>
+    <button id="admin-withdraw-confirm" type="button" hidden>Authorize withdrawal</button>
+    <p id="admin-withdraw-message" role="status"></p>
+</dialog>
+<dialog id="admin-scan-dialog" class="wallet-modal admin-scan-modal" aria-labelledby="admin-scan-title"><div class="modal-heading"><h2 id="admin-scan-title">Reconcile payment addresses</h2><form method="dialog"><button class="close-modal" aria-label="Close reconcile payment addresses"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></form></div><p class="muted">Sweep All checks each address on its first pass. Repeat passes check active requests and requests that expired within the past 24 hours. Use the Sweep button on an individual payment to handle a later deposit.</p><div class="wallet-buttons"><button id="admin-scan-start" type="button">Scan all addresses</button><button id="admin-sweep-start" type="button">Sweep All</button><button id="admin-scan-stop" type="button" class="secondary" disabled>Stop</button></div><p id="admin-scan-status" role="status"></p><div id="admin-scan-results" aria-live="polite"></div></dialog>
 <dialog id="support-dialog" class="wallet-modal support-dialog" aria-labelledby="support-title" data-support-admin>
     <div class="modal-heading"><h2 id="support-title">Support inbox</h2><button type="button" class="close-modal" data-close-modal aria-label="Close support chat"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></div>
     <div class="support-layout">
@@ -31,4 +155,4 @@
         </section>
     </div>
 </dialog>
-<script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-assets.js"></script><script src="/admin.js"></script><script src="/admin-wallet.js?v=token-picker"></script><script src="/support-chat.js"></script></body></html>
+<script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-assets.js"></script><script src="/wallet-pull.js"></script><script src="/admin.js?v=wallet-layout"></script><script src="/admin-wallet.js?v=withdrawal-source"></script><script src="/support-chat.js"></script></body></html>

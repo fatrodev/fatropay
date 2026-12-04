@@ -48,6 +48,11 @@ export function integer(value,label='chain amount'){
 }
 export function safeNumber(value){if(value<0n||value>BigInt(Number.MAX_SAFE_INTEGER))throw failure(409,'Amount exceeds supported signing range');return Number(value);}
 
+export function canCheckReportedPayment(payment, now) {
+    const knownFunding = payment.received_at || ['paid','sweeping','swept','sweep_failed'].includes(payment.status);
+    return Boolean(knownFunding) || now <= Date.parse(payment.expires_at) + 24 * 60 * 60_000;
+}
+
 export function checkoutFunds(network, balances) {
     return network.family === 'utxo'
         ? balances.checkoutConfirmed ?? balances.available ?? balances.confirmed

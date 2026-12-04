@@ -1,5 +1,5 @@
 import {formatUnits} from 'ethers';
-import {failure} from './chain-utils.js';
+import {failure,canCheckReportedPayment} from './chain-utils.js';
 
 export function installAdminPayments(app,{db,admin,settlements,safe,assetFor,now}){
  const privateResponse=(req,res,next)=>{res.set({'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'});next();};
@@ -13,6 +13,8 @@ export function installAdminPayments(app,{db,admin,settlements,safe,assetFor,now
  app.post('/api/admin/payments/:id/check',admin,privateResponse,async(req,res)=>{
   let p=await db.prepare('SELECT * FROM payments WHERE id=?').get(req.params.id);
   if(!p)throw failure(404,'Payment not found');
+  if(!canCheckReportedPayment(p,now()))
+   throw failure(409,'The 24-hour manual check window has ended. Use individual payment recovery if a later deposit was reported.');
   const balances=await settlements.refresh(p);
   p=await db.prepare('SELECT * FROM payments WHERE id=?').get(p.id);
   const reconciliationRow = await db.prepare('SELECT value FROM app_meta WHERE key=?').get('admin_reconcile:'+p.id);

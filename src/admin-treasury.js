@@ -1,3 +1,4 @@
+import { savedPaymentFeeRate, savedSweptPlatformFee } from './payment-fees.js';
 import {randomBytes} from 'node:crypto';
 import {formatUnits,parseUnits} from 'ethers';
 import {assetNetwork} from './networks.js';
@@ -209,6 +210,7 @@ export async function adminTreasury({db,keys,assets,settlements,withdrawals,acco
                 let p = await db.prepare('SELECT * FROM payments WHERE id=?').get(id);
                 let state = await record(id);
                 const asset = assetFor(p);
+                const rate = await savedPaymentFeeRate(db,p.id,feeBps);
                 const existing = await db.prepare('SELECT * FROM sweeps WHERE payment_id=?').get(id);
                 if (existing && existing.status !== 'confirmed') {
                     // A standard settlement owns this address until it has reached finality.
@@ -224,7 +226,8 @@ export async function adminTreasury({db,keys,assets,settlements,withdrawals,acco
                     const feeOnly = !state && existing?.status === 'confirmed';
                     if (feeOnly && p.confirmed_received_amount === null) throw failure(409,'Historical receipt amount is unavailable. Review the retained fee before collection.');
                     const received = feeOnly ? BigInt(p.confirmed_received_amount) : incoming;
-                    const fee = received * BigInt(feeBps) / 10000n;
+                    const retainedFee = feeOnly ? await savedSweptPlatformFee(db,p.id) : undefined;
+                    const fee = retainedFee ?? received * BigInt(rate) / 10000n;
                     state ||= {payment_id:id,rounds:[]};
                     state.rounds.push({stage:feeOnly ? 'fee' : 'merchant',status:'ready',received_units:received.toString(),fee_units:fee.toString(),currency:asset.symbol,created_at:new Date(now()).toISOString(),quote_id:null,...(!asset.contract?{opening_native_units:balances.confirmed.toString(),carried_native_units:carried.toString()}: {})});
                     await save(id,state);
@@ -232,7 +235,7 @@ export async function adminTreasury({db,keys,assets,settlements,withdrawals,acco
                 const round = state.rounds.at(-1);
                 if (round.stage === 'merchant' && !round.quote_id && !round.merchant_transfer && !round.gas_funding?.merchant && balances.confirmed > 0n) {
                     const received=balances.confirmed-BigInt(round.carried_native_units||'0');
-                    if(received>0n){round.received_units = received.toString();round.fee_units = (received * BigInt(feeBps) / 10000n).toString();if(!asset.contract)round.opening_native_units=balances.confirmed.toString();}
+                    if(received>0n){round.received_units = received.toString();round.fee_units = (received * BigInt(rate) / 10000n).toString();if(!asset.contract)round.opening_native_units=balances.confirmed.toString();}
                     await save(id,state);
                 }
                 return {p,state,asset,service};

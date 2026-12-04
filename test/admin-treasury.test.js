@@ -1,9 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {Transaction,parseEther,keccak256} from 'ethers';
+import {Transaction,Wallet,parseEther,keccak256} from 'ethers';
 import {erc20} from '../src/assets.js';
 import {createApp} from '../src/app.js';
 import {client} from './helpers/client.js';
+import {vault} from '../src/vault.js';
 
 async function fixture({tokenDeposit=false,bsc=false,actualGas=false}={}) {
     let time = Date.now(), mined = false;
@@ -83,6 +84,40 @@ test('expired underpayments reconcile to the merchant and collect only the reser
         const secondResult=await s.request('/api/admin/payments/'+second.id+'/reconcile',s.token,'POST',{});assert.equal(secondResult.body.status,'pending_merchant');
         assert.equal(Transaction.from(s.sent.at(-1)).nonce,0,'Different deposit sources have independent EVM nonces');
     }finally{await s.db.close();}
+});
+
+test('admin withdrawals use the selected previous network wallet as the signing source', async () => {
+    const s = await fixture({bsc:true});
+    try {
+        const walletPath = '/api/admin/wallet';
+        const quotePath = '/api/admin/withdrawals/quote';
+        const owner = 'fatropay-admin-fees';
+        const assetId = 'bsc:BNB';
+        const previous = Wallet.createRandom();
+        const destination = Wallet.createRandom().address;
+        const initial = await s.request(walletPath,s.token);
+        const current = initial.body.assets.find(asset => asset.id === assetId).address;
+        const keys = vault('ab'.repeat(32));
+        await s.db.prepare('INSERT INTO network_wallets VALUES(?,?,?,?,?)').run(owner,'bsc',previous.address,
+            keys.encrypt(previous.privateKey,'account:' + owner + ':bsc'),new Date().toISOString());
+        s.balances.set(s.key(previous.address),parseEther('1'));
+        const view = await s.request(walletPath,s.token);
+        const asset = view.body.assets.find(asset => asset.id === assetId);
+        assert.equal(asset.address,current);
+        assert.equal(asset.legacy_wallet.address,previous.address);
+        assert.equal(asset.legacy_wallet.available_balance,'1.0');
+        const request = {asset_id:assetId,destination,amount:'0.25',source_address:previous.address};
+        const quote = await s.request(quotePath,s.token,'POST',request);
+        assert.equal(quote.status,201);
+        assert.equal(quote.body.source,previous.address);
+        assert.equal(s.sent.length,0);
+        const sent = await s.request('/api/admin/withdrawals',s.token,'POST',{quote_id:quote.body.id});
+        assert.equal(sent.status,202);
+        assert.equal(Transaction.from(s.sent[0]).from,previous.address);
+        assert.equal(Transaction.from(s.sent[0]).to,destination);
+    } finally {
+        await s.db.close();
+    }
 });
 
 test('scans paginate all addresses and fee failures retain funds and explain the blocked stage',async()=>{

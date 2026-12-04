@@ -1,3 +1,4 @@
+import { savedPaymentFeeRate, saveSweptPlatformFee } from './payment-fees.js';
 import { assertDatabaseLease } from './workers.js';
 import { randomUUID } from 'node:crypto';
 import { formatUnits } from 'ethers';
@@ -28,7 +29,19 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
     }
     const accountSecret = wallet => keys.decrypt(wallet.key_cipher, `chain-account:${wallet.merchant_id}:${network.id}`);
     async function paymentIdentity(merchantId, id) { await accountWallet(merchantId); const identity = await driver.identity(); return { address: identity.address, cipher: keys.encrypt(identity.secret, `${merchantId}:${id}`) }; }
-    async function balances(address, asset) { await driver.ready(); return driver.balances(address, asset); }
+    let readHealth;
+    async function balances(address, asset) {
+        if (!readHealth || readHealth.until <= Date.now()) {
+            const check = {until:Date.now() + 60_000};
+            check.result = Promise.resolve().then(() => driver.ready()).catch(error => {
+                if (readHealth === check) readHealth = undefined;
+                throw error;
+            });
+            readHealth = check;
+        }
+        await readHealth.result;
+        return driver.balances(address, asset);
+    }
     async function quote(p, { firstBlock = false } = {}) {
         const asset = assetFor(p);
         await driver.ready();
@@ -36,8 +49,10 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
         const funded = firstBlock ? checkoutFunds(network, b) : b.confirmed;
         if (funded < BigInt(p.amount))
             throw failure(409, 'Payment has insufficient confirmed funds');
-        const account = await accountWallet(p.merchant_id), platformFee = funded * BigInt(feeBps) / 10000n;
-        const prepared = await driver.prepare({ p: { ...p, fee_bps: feeBps }, asset, b, destination: account.address, platformFee,
+        const account = await accountWallet(p.merchant_id);
+        const rate = await savedPaymentFeeRate(db,p.id,feeBps);
+        const platformFee = funded * BigInt(rate) / 10000n;
+        const prepared = await driver.prepare({ p: { ...p, fee_bps: rate }, asset, b, destination: account.address, platformFee,
             secret: keys.decrypt(p.key_cipher, `${p.merchant_id}:${p.id}`), payerSecret: accountSecret(account) });
         return { asset, platformFee, gasTopup: 0n, ...prepared, destination: account.address };
     }
@@ -103,6 +118,7 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
             for (const input of q.meta?.inputs || [])
                 await db.prepare('INSERT INTO chain_utxo_inputs VALUES(?,?,?,?)').run(network.id, input.txid, input.vout, p.id);
             await db.prepare('INSERT INTO sweeps(id,payment_id,raw_tx,tx_hash,status,amount,fee,created_at,amount_units) VALUES(@id,@payment_id,@raw_tx,@tx_hash,@status,@amount,@fee,@created_at,@amount_units)').run(s);
+            await saveSweptPlatformFee(db,p.id,q.platformFee);
             await db.prepare('INSERT INTO chain_sweep_meta VALUES(?,?)').run(p.id, JSON.stringify(q.meta || {}));
             await db.prepare("UPDATE payments SET status='sweeping',settlement_error=NULL WHERE id=?").run(p.id);
         })();
