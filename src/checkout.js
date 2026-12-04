@@ -15,6 +15,41 @@ export function checkoutState(payment, now) {
         return late ? 'late_confirming' : 'confirming';
     return now >= Date.parse(payment.expires_at) ? 'expired' : payment.status === 'confirming' ? 'partial' : 'pending';
 }
+function receiptText(value) {
+    return String(value).replace(/[&<>]/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[character]);
+}
+
+function confirmationPage(payment, merchant, asset) {
+    const amount = formatUnits(payment.amount, asset.decimals);
+    return `<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Payment confirmed · Fatropay</title>
+    <link rel="icon" href="/favicon-96.png" type="image/png">
+    <link rel="stylesheet" href="/checkout.css?v=receipt-check">
+    <link rel="stylesheet" href="/icons.css">
+</head>
+<body>
+    <header class="brand"><a href="/">◈ fatropay</a><span>Secure crypto payment</span></header>
+    <main class="checkout">
+        <section class="payment-summary">
+            <svg class="ui-icon receipt-check" aria-hidden="true"><use href="/icons.svg#check"></use></svg>
+            <h1>Payment confirmed</h1>
+            <p class="muted">Your payment to ${receiptText(merchant)} has been confirmed.</p>
+        </section>
+        <dl class="receipt confirmation-receipt">
+            <div><dt>Amount</dt><dd>${receiptText(amount + ' ' + asset.symbol)}</dd></div>
+            <div><dt>Network</dt><dd>${receiptText(asset.network_name)}</dd></div>
+            ${payment.reference ? `<div><dt>Reference</dt><dd>${receiptText(payment.reference)}</dd></div>` : ''}
+        </dl>
+        <footer>Powered by Fatropay</footer>
+    </main>
+</body>
+</html>`;
+}
+
 function paymentUri(p, asset, due) {
     let uri;
     if (asset.network === 'bitcoin')
@@ -31,7 +66,35 @@ function paymentUri(p, asset, due) {
         uri = `ethereum:${p.address}@${asset.chain_id}?value=${due}`;
     return uri;
 }
-export function installCheckout(app, { db, assetFor, settlements, confirmations, bitcoinConfirmations, now }) {
+const successKey = merchantId => 'checkout_success_url:' + merchantId;
+
+export function installCheckout(app, { db, auth, assetFor, settlements, webhooks, autoSweep = false, now }) {
+    async function successUrl(merchantId) {
+        return (await db.prepare('SELECT value FROM app_meta WHERE key=?').get(successKey(merchantId)))?.value ?? null;
+    }
+
+    app.get('/api/v1/checkout-settings', auth, async (req, res) => {
+        res.json({ success_url: await successUrl(req.merchant.id) });
+    });
+    app.put('/api/v1/checkout-settings', auth, async (req, res) => {
+        const input = req.body.success_url;
+        const key = successKey(req.merchant.id);
+        if (input === '' || input === null) {
+            await db.prepare('DELETE FROM app_meta WHERE key=?').run(key);
+            return res.json({ success_url: null });
+        }
+        let url;
+        try {
+            if (typeof input !== 'string' || input.length > 2048) throw Error();
+            url = new URL(input);
+            if (url.protocol !== 'https:' || url.username || url.password) throw Error();
+        } catch {
+            return res.status(400).json({ error: 'Enter an HTTPS payment confirmation URL without credentials.' });
+        }
+        await db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, url.href);
+        res.json({ success_url: url.href });
+    });
+
     async function remainingAmount(payment, refreshed) {
         const managed = await db.prepare('SELECT 1 FROM app_meta WHERE key=?').get('admin_reconcile:'+payment.id);
         const received = managed && payment.received_amount != null ? BigInt(payment.received_amount) : refreshed.ok ? refreshed.latest : 0n;
@@ -56,7 +119,7 @@ export function installCheckout(app, { db, assetFor, settlements, confirmations,
                 return { ok: false };
             }
         })();
-        updates.set(payment.id, { until: now() + 5000, task });
+        updates.set(payment.id, { until: now() + 2500, task });
         return task;
     }
     app.get('/pay/:token', async (req, res) => {
@@ -64,6 +127,16 @@ export function installCheckout(app, { db, assetFor, settlements, confirmations,
         if (!/^[a-f0-9]{48}$/.test(req.params.token) || !await db.prepare('SELECT 1 FROM payments WHERE checkout_token=?').get(req.params.token))
             return res.status(404).send('Payment page not found');
         res.sendFile(new URL('../public/checkout.html', import.meta.url).pathname);
+    });
+    app.get('/pay/:token/confirmed', async (req, res) => {
+        res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow' });
+        if (!/^[a-f0-9]{48}$/.test(req.params.token))
+            return res.status(404).send('Payment confirmation not found');
+        const payment = await db.prepare('SELECT * FROM payments WHERE checkout_token=?').get(req.params.token);
+        if (!payment || checkoutState(payment, now()) !== 'paid')
+            return res.status(404).send('Payment confirmation not found');
+        const merchant = await db.prepare('SELECT name FROM merchants WHERE id=?').get(payment.merchant_id);
+        res.type('html').send(confirmationPage(payment, merchant.name, assetFor(payment)));
     });
     app.get('/api/checkout/:token/qr.svg', async (req, res) => {
         res.set({ 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'Access-Control-Allow-Origin': '*' });
@@ -93,7 +166,7 @@ export function installCheckout(app, { db, assetFor, settlements, confirmations,
         const status = checkoutState(p, now());
         const due = await remainingAmount(p,refreshed);
         const uri = paymentUri(p, asset, due);
-        res.json({ merchant: (await db.prepare('SELECT name FROM merchants WHERE id=?').get(p.merchant_id)).name,
+        const body = { merchant: (await db.prepare('SELECT name FROM merchants WHERE id=?').get(p.merchant_id)).name,
             reference: p.reference, amount: formatUnits(p.amount, asset.decimals), amount_due: formatUnits(due, asset.decimals), currency: asset.symbol,
             asset_name: asset.name, testnet: Boolean(assetNetwork(asset).testnet), logo: asset.logo, network: asset.network, network_name: asset.network_name,
             chain_id: asset.chain_id, token_contract: asset.contract, address: p.address,
@@ -102,9 +175,19 @@ export function installCheckout(app, { db, assetFor, settlements, confirmations,
             received_amount: p.received_amount !== null ? formatUnits(p.received_amount, asset.decimals) : null,
             confirmed_received_amount: p.confirmed_received_amount !== null ? formatUnits(p.confirmed_received_amount, asset.decimals) : null,
             balance: refreshed.ok ? formatUnits(refreshed.latest, asset.decimals) : null,
-            confirmed_balance: refreshed.ok ? formatUnits(refreshed.confirmed, asset.decimals) : null,
-            confirmations_required: ['bitcoin', 'bitcoincash'].includes(asset.network) ? bitcoinConfirmations : assetNetwork(asset).family === 'evm' ? confirmations : 1,
-            verification_available: refreshed.ok, payment_uri: uri });
+            confirmed_balance: refreshed.ok ? formatUnits(refreshed.checkoutConfirmed, asset.decimals) : null,
+            confirmations_required: 1, success_url: status === 'paid' ? (await successUrl(p.merchant_id) || '/pay/' + p.checkout_token + '/confirmed') : null,
+            verification_available: refreshed.ok, payment_uri: uri };
+        const delivery = ['paid', 'late_payment'].includes(status) ? webhooks.deliverPaymentConfirmation(p.id).catch(error => {
+            console.error('Checkout webhook delivery will retry:', error.code || error.name);
+        }) : null;
+        const sweep = autoSweep && p.status === 'paid' && refreshed.ok && refreshed.checkoutConfirmed >= BigInt(p.amount)
+            ? settlements.sweep(p, { firstBlock: true }).catch(() => { /* The settlement worker retries. */ })
+            : null;
+        const jobs = Promise.all([delivery, sweep]);
+        if (req.fatropayWaitUntil) req.fatropayWaitUntil(jobs);
+        res.json(body);
+        if (!req.fatropayWaitUntil) await jobs;
     });
     app.use('/api/checkout', (req, res) => {
         res.set('Allow', 'GET, HEAD');

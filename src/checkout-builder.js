@@ -258,7 +258,7 @@ export async function installCheckoutBuilder(app, {
         if (!saved.changes) throw failure(409, 'This chat changed in another tab. Reopen it to see the latest messages.');
         res.json({ id, title, revision:revision + 1 });
     });
-    app.post('/api/v1/checkout-builder/draft', requireSession, async (req, res) => {
+    async function buildDraft(req, reply, onReply, signal) {
         if (!draftCheckout) throw failure(503, 'AI checkout is temporarily unavailable.');
         const prompt = req.body.prompt;
         if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 24000)
@@ -287,10 +287,10 @@ export async function installCheckoutBuilder(app, {
             const greeting = /^(thanks|thank you)/i.test(prompt.trim())
                 ? 'You’re welcome. Let me know if you’d like to change anything.'
                 : 'Hi! What would you like to do? I can help with an invoice, a checkout, a wallet question, or an instant or scheduled transfer.';
-            return res.json({ message:greeting });
+            return reply({ message:greeting });
         }
         if (conversation && !referenceImage && /^how (?:do|can) i (?:create|make|issue|send|share|publish) (?:an?|my) invoice[?.! ]*$/i.test(prompt.trim())) {
-            return res.json({ message:'Open More → Invoices → New invoice. Add your company, the billing name, and the items with quantities and USD prices. Preview it, then publish and share the link. You can also ask me to draft it if you have the billing details handy.' });
+            return reply({ message:'Open More → Invoices → New invoice. Add your company, the billing name, and the items with quantities and USD prices. Preview it, then publish and share the link. You can also ask me to draft it if you have the billing details handy.' });
         }
         const directFramework = conversation?.active_task && conversation.active_task !== 'checkout' ? null : frameworkHint(prompt);
         const websiteRequest = /^(?:(?:connect(?: to)?|use|my website is|website:)\s+)?((?:https?:\/\/)?[a-z0-9.-]+\.[a-z]{2,}(?:[/?#][^\s]*)?)[.!]?$/i.exec(prompt.trim());
@@ -303,14 +303,14 @@ export async function installCheckoutBuilder(app, {
                 if (!url.username && !url.password && !url.port && url.protocol === 'https:') explicitOrigin = optionalOrigin(url.origin);
             } catch {}
             if (explicitOrigin && !referenceImage) {
-                return res.json({ website_origin:explicitOrigin,
+                return reply({ website_origin:explicitOrigin,
                     message:'I’ve selected ' + explicitOrigin + ' for this checkout. Choose Connect website if it’s a new domain, then verify the DNS record.',
                     ...(workingCheckout ? { draft:conversation.previous_draft,
                         framework:conversation.framework === 'hosted' ? null : conversation.framework } : {}) });
             }
         }
         if (!referenceImage && directFramework && conversation?.previous_draft)
-            return res.json({
+            return reply({
                 draft: conversation.previous_draft, framework: directFramework,
                 website_origin: directFramework === 'hosted' ? null : conversation.website_origin,
                 message: directFramework === 'hosted' ? 'I’ll make this a link you can share.' : 'Got it. I’ll show you how to add the checkout to your site.'
@@ -320,7 +320,7 @@ export async function installCheckoutBuilder(app, {
         const currentTime = now();
         try {
             draft = await draftCheckout({ prompt: prompt.trim(), assets: catalog, currentTime:new Date(currentTime).toISOString(),
-                timeZone:deviceZone, currentLocalTime:deviceZone && new Date(scheduleWallTime(currentTime, deviceZone)).toISOString().slice(0, -1),
+                onReply, signal, timeZone:deviceZone, currentLocalTime:deviceZone && new Date(scheduleWallTime(currentTime, deviceZone)).toISOString().slice(0, -1),
                 ...(referenceImage ? { referenceImage } : {}), ...(conversation ? { conversation } : {}) });
         }
         catch { throw failure(503, 'The AI draft is unavailable. Try again shortly.'); }
@@ -336,7 +336,7 @@ export async function installCheckoutBuilder(app, {
             }
             const message = issues.length ? 'To finish your invoice, please provide ' + issues.join('; ') + '.'
                 : text(draft.assistant_message, 2000) || 'Your invoice draft is ready to preview and review.';
-            return res.json({ invoice, message });
+            return reply({ invoice, message });
         }
         if (conversation && draft.operation === 'prepare_transfer') {
             const transfer = transferDraft(draft.transfer);
@@ -358,7 +358,7 @@ export async function installCheckoutBuilder(app, {
                 (transfer.unit === 'usd' && (transfer.amount.split('.')[1]?.length || 0) > 2)) transfer.amount = '';
             const missing = [!transfer.destination && 'the recipient wallet address', !transfer.asset_id && 'the token and network',
                 (!transfer.amount || !transfer.unit) && 'the amount in tokens or USD'].filter(Boolean);
-            return res.json({transfer,message:missing.length
+            return reply({transfer,message:missing.length
                 ? 'To prepare an instant transfer, please provide ' + missing.join(', ') + '.'
                 : 'Your instant transfer is ready to review. Open the transfer to check the recipient, amount, and fees before you authorize it.'});
         }
@@ -378,17 +378,42 @@ export async function installCheckoutBuilder(app, {
                 : !schedules.length ? 'Tell me the recipient wallet, asset and network, amount, and time for the transfer.'
                 : missing.length ? 'Before you can authorize this schedule, I still need: ' + missing.join(', ') + '.'
                 : 'Your transfer draft is ready. Open the preview below or reply “confirm” to review it, then authorize it in Fatropay.';
-            return res.json({ schedules, message });
+            return reply({ schedules, message });
         }
         if (conversation && draft.operation === 'help')
-            return res.json({ message:text(draft.assistant_message, 2000) || 'What would you like to do in Fatropay?' });
+            return reply({ message:text(draft.assistant_message, 2000) || 'What would you like to do in Fatropay?' });
         if (conversation && accountReply && ['balance', 'payments', 'received_total', 'schedules'].includes(draft.operation))
-            return res.json({ message:await accountReply({ merchantId:req.merchant.id, operation:draft.operation, query:draft.query, timeZone:deviceZone }) });
+            return reply({ message:await accountReply({ merchantId:req.merchant.id, operation:draft.operation, query:draft.query, timeZone:deviceZone }) });
         const design = normalizeSettings(draft, catalog, true);
-        if (!conversation) return res.json({ draft: design });
+        if (!conversation) return reply({ draft: design });
         const framework = directFramework || frameworkOf(draft.framework) || conversation.framework;
         const origin = framework === 'hosted' ? null : explicitOrigin || optionalOrigin(draft.website_origin) || conversation.website_origin;
-        res.json({ draft: design, framework, website_origin: origin, message: text(draft.assistant_message, 500) });
+        reply({ draft: design, framework, website_origin: origin, message: text(draft.assistant_message, 500) });
+    }
+    app.post('/api/v1/checkout-builder/draft', requireSession, async (req, res) => {
+        const wantsStream = req.accepts(['json', 'application/x-ndjson']) === 'application/x-ndjson';
+        const client = wantsStream ? new AbortController() : null;
+        if (client) res.once('close', () => client.abort());
+        const write = (event) => res.write(JSON.stringify(event) + '\n');
+        const reply = body => {
+            if (!res.headersSent) return res.json(body);
+            if (res.destroyed) return;
+            write({ result:body });
+            res.end();
+        };
+        const onReply = wantsStream ? text => {
+            if (res.destroyed) return;
+            if (!res.headersSent) res.set('Content-Type', 'application/x-ndjson; charset=utf-8');
+            write({ text });
+        } : undefined;
+        try {
+            await buildDraft(req, reply, onReply, client?.signal);
+        } catch (error) {
+            if (!res.headersSent && !res.destroyed) throw error;
+            if (res.destroyed) return;
+            write({ error:error.status ? error.message : 'The AI draft is unavailable. Try again shortly.' });
+            res.end();
+        }
     });
     app.post('/api/v1/checkout-builder/site', requireSession, async (req, res) => {
         const origin = req.body.mode === 'link' ? '' : domainOrigin(req.body.origin), id = req.merchant.id;

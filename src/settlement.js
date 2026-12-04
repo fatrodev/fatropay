@@ -3,6 +3,7 @@ import { Wallet, Transaction, formatEther, formatUnits, keccak256, parseEther } 
 import { erc20 } from './assets.js';
 import { randomUUID } from 'node:crypto';
 import { assetNetwork } from './networks.js';
+import { checkoutFunds } from './chain-utils.js';
 import { hasQiePayoutReceipt, isNativeQie, payoutData, qiePayout, validateQiePayout } from './qie-payout.js';
 const fail = (status, message) => Object.assign(Error(message), { status });
 const TOKEN_GAS_BUDGET = 120000n;
@@ -34,47 +35,48 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
     }
     async function refresh(p) {
         const asset = assetFor(p), b = await balances(p.address, asset);
-        const current = await db.prepare('SELECT status,received_amount,confirmed_received_amount FROM payments WHERE id=?').get(p.id);
-        const managed = await db.prepare("SELECT 1 FROM app_meta WHERE key=?").get('admin_reconcile:'+p.id);
-        if (!managed && !['swept', 'sweeping', 'sweep_failed'].includes(current.status)) {
-            const received = b.latest > b.confirmed ? b.latest : b.confirmed;
-            await db.prepare('UPDATE payments SET received_amount=?,confirmed_received_amount=? WHERE id=?').run(received.toString(), b.confirmed.toString(), p.id);
-        }
-        // Preserve the first time full funding is observed, even if confirmations arrive after expiry.
-        if (!p.received_at && (b.latest >= BigInt(p.amount) || b.confirmed >= BigInt(p.amount))) {
-            const received = new Date(now()).toISOString();
-            await db.prepare('UPDATE payments SET received_at=COALESCE(received_at,?) WHERE id=?').run(received, p.id);
-            p.received_at = (await db.prepare('SELECT received_at FROM payments WHERE id=?').get(p.id)).received_at;
-        }
-        p.status = (await db.prepare('SELECT status FROM payments WHERE id=?').get(p.id)).status;
-        if (!managed && !['swept', 'sweeping', 'sweep_failed'].includes(p.status)) {
-            p.status = b.confirmed >= BigInt(p.amount) ? 'paid' : b.latest > 0n ? 'confirming' : 'pending';
-            await db.transaction(async () => {
-                const result = await db.prepare("UPDATE payments SET status=? WHERE id=? AND status<>? AND status NOT IN ('swept','sweeping','sweep_failed')")
-                    .run(p.status, p.id, p.status);
-                if (result.changes && p.status === 'paid') await alerts?.merchant(p.merchant_id, 'payment-confirmed:' + p.id,
-                    'Incoming payment confirmed', formatUnits(b.confirmed, asset.decimals) + ' ' + asset.symbol + ' on ' +
-                        asset.network_name + ' was confirmed. Reference: ' + (p.reference || p.id) + '.');
-            })();
-        }
-        return { payment: p, ...b };
+        const included = checkoutFunds(assetNetwork(asset), b);
+        await db.transaction(async () => {
+            const current = await db.prepare('SELECT status,received_at FROM payments WHERE id=?' +
+                (db.dialect === 'postgres' ? ' FOR UPDATE' : '')).get(p.id);
+            p.status = current.status;
+            p.received_at = current.received_at;
+            const managed = await db.prepare('SELECT 1 FROM app_meta WHERE key=?').get('admin_reconcile:' + p.id);
+            if (managed || ['swept', 'sweeping', 'sweep_failed'].includes(p.status))
+                return;
+
+            const requested = BigInt(p.amount);
+            const received = b.latest > included ? b.latest : included;
+            if (!p.received_at && received >= requested)
+                p.received_at = new Date(now()).toISOString();
+            const status = included >= requested ? 'paid' : received > 0n ? 'confirming' : 'pending';
+            await db.prepare('UPDATE payments SET received_amount=?,confirmed_received_amount=?,received_at=?,status=? WHERE id=?')
+                .run(received.toString(), included.toString(), p.received_at, status, p.id);
+            if (p.status !== 'paid' && status === 'paid')
+                await alerts?.merchant(p.merchant_id, 'payment-confirmed:' + p.id,
+                    'Incoming payment confirmed', formatUnits(included, asset.decimals) + ' ' + asset.symbol + ' on ' +
+                    asset.network_name + ' was confirmed. Reference: ' + (p.reference || p.id) + '.');
+            p.status = status;
+        })();
+        return { payment: p, ...b, checkoutConfirmed: included };
     }
-    async function quote(p) {
+    async function quote(p, { firstBlock = false } = {}) {
         const asset = assetFor(p);
         if (assetNetwork(asset).family !== 'evm') {
             await refresh(p);
-            return services[asset.network].quote(p);
+            return services[asset.network].quote(p, { firstBlock });
         }
         const r = await rpc(asset.network), b = await refresh(p);
-        if (b.confirmed < BigInt(p.amount))
+        const funded = firstBlock ? b.checkoutConfirmed : b.confirmed;
+        if (funded < BigInt(p.amount))
             throw fail(409, 'Payment has insufficient confirmed funds');
         const gasPrice = (await r.getFeeData()).gasPrice;
         if (!gasPrice || gasPrice <= 0n)
             throw fail(503, 'RPC did not return gas price');
         const destination = (await wallets.get(p.merchant_id, assetFor(p).network)).address;
-        const platformFee = b.confirmed * BigInt(feeBps) / 10000n;
-        let value = b.confirmed - platformFee, gas = 21000n, data = '0x', to = destination;
-        let gasBalance = b.confirmed;
+        const platformFee = funded * BigInt(feeBps) / 10000n;
+        let value = funded - platformFee, gas = 21000n, data = '0x', to = destination;
+        let gasBalance = funded;
         if (asset.contract) {
             to = asset.contract;
             data = erc20.encodeFunctionData('transfer', [destination, value]);
@@ -109,13 +111,18 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
         return { asset, gas, gasPrice, networkFee, platformFee, value, destination, to, data,
             gasTopup: asset.contract && gasBalance < networkFee ? networkFee - gasBalance : 0n };
     }
+    function sweepDestination(raw, asset) {
+        const tx = Transaction.from(raw);
+        if (asset.contract) return erc20.decodeFunctionData('transfer', tx.data)[0];
+        if (isNativeQie(asset) && tx.data !== '0x') return qiePayout.decodeFunctionData('pay', tx.data).recipient;
+        return tx.to;
+    }
     function publicSweep(s, p) {
         const { raw_tx, ...out } = s;
         const tx = Transaction.from(raw_tx);
         const asset = assetFor(p);
         const contract = isNativeQie(asset) && tx.data !== '0x' ? tx.to : null;
-        const destination = asset.contract ? erc20.decodeFunctionData('transfer', tx.data)[0]
-            : contract ? qiePayout.decodeFunctionData('pay', tx.data).recipient : tx.to;
+        const destination = sweepDestination(raw_tx, asset);
         return { ...out, ...(contract ? { payout_contract:contract } : {}), currency: p.currency, network: p.network, network_fee_currency: assetNetwork(assetFor(p)).native_symbol, destination };
     }
     async function broadcast(r, raw, hash) {
@@ -150,9 +157,10 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
         // Reserve nonces even when an earlier broadcast timed out before the RPC saw it.
         let nonce = await r.getTransactionCount(wallet.address, 'pending');
         for (const prior of await db.prepare('SELECT f.raw_tx FROM gas_fundings f JOIN payments p ON p.id=f.payment_id WHERE p.merchant_id=? AND p.network=?').all(p.merchant_id, p.network)) {
-            nonce = Math.max(nonce, Transaction.from(prior.raw_tx).nonce + 1);
+            const tx = Transaction.from(prior.raw_tx);
+            if (tx.from === wallet.address) nonce = Math.max(nonce, tx.nonce + 1);
         }
-        for(const prior of await db.prepare('SELECT raw_tx FROM withdrawals WHERE merchant_id=? AND network=?').all(p.merchant_id,p.network))nonce=Math.max(nonce,Transaction.from(prior.raw_tx).nonce+1);
+        for(const prior of await db.prepare('SELECT raw_tx FROM withdrawals WHERE merchant_id=? AND network=? AND source=?').all(p.merchant_id,p.network,wallet.address))nonce=Math.max(nonce,Transaction.from(prior.raw_tx).nonce+1);
         await assertDatabaseLease();
         const raw = await wallet.signTransaction({ to: p.address, value: q.gasTopup, gasPrice: q.gasPrice, gasLimit: 21000n,
             nonce, chainId: assetNetwork(q.asset).chain_id, type: 0 });
@@ -162,8 +170,8 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
         await db.prepare("UPDATE gas_fundings SET status='broadcast' WHERE payment_id=?").run(p.id);
         throw fail(409, 'Gas funding sent from your account wallet; settlement will retry');
     }
-    const sweep = p => withDatabaseLease(db, `account:${p.merchant_id}:${p.network}`, () => sweepLocked(p));
-    async function sweepLocked(p) {
+    const sweep = (p, options) => withDatabaseLease(db, `account:${p.merchant_id}:${p.network}`, () => sweepLocked(p, options));
+    async function sweepLocked(p, { firstBlock = false } = {}) {
         // Serialize funding nonces across all payments belonging to the same account.
         const lockKey = p.merchant_id + ':' + p.network;
         if (locks.has(lockKey))
@@ -176,7 +184,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                 throw fail(409,'A withdrawal is pending on this account network; settlement will resume after it is resolved');
             if (assetNetwork(assetFor(p)).family !== 'evm') {
                 if (!saved) await refresh(p);
-                return await services[p.network].sweep(p);
+                return await services[p.network].sweep(p, { firstBlock });
             }
             const r = await rpc(assetFor(p).network);
             let s = saved;
@@ -186,9 +194,11 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                 if (tx.chainId !== BigInt(assetNetwork(asset).chain_id))
                     throw fail(409, 'Saved sweep belongs to a different chain; operator reconciliation required');
                 const contract = isNativeQie(asset) && tx.data !== '0x' ? tx.to : null;
+                const destination = sweepDestination(s.raw_tx, asset);
+                if (!destination) throw fail(409, 'Saved sweep is missing a destination.');
+                await wallets.owned(p.merchant_id, asset.network, destination);
                 let payout;
                 if (contract) {
-                    const destination = (await wallets.get(p.merchant_id, asset.network)).address;
                     const executionId = 'settlement:' + p.id;
                     if (tx.hash !== s.tx_hash || tx.from !== p.address || tx.value !== BigInt(s.amount_units) ||
                         tx.data !== payoutData(executionId, destination))
@@ -201,7 +211,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                     if (success && payout)
                         success = hasQiePayoutReceipt(receipt.logs, payout, contract);
                     if (success && assetFor(p).contract) {
-                        const expectedDestination = (await wallets.get(p.merchant_id, assetFor(p).network)).address.toLowerCase();
+                        const expectedDestination = destination.toLowerCase();
                         success = (receipt.logs || []).some(log => {
                             try {
                                 if (log.address.toLowerCase() !== assetFor(p).contract.toLowerCase())
@@ -234,7 +244,7 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                 }
                 return { code: 200, body: publicSweep(s, p) };
             }
-            const q = await quote(p);
+            const q = await quote(p, { firstBlock });
             if (q.gasTopup > 0n)
                 await fundGas(p, q, r);
             const signer = new Wallet(keys.decrypt(p.key_cipher, `${p.merchant_id}:${p.id}`));
@@ -300,10 +310,9 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
                     break;
                 cursor = p.cursor;
                 try {
-                    if (p.status !== 'sweeping')
-                        await refresh(p);
-                    if (autoSweep && p.status === 'paid')
-                        await sweep(p);
+                    const funding = p.status !== 'sweeping' ? await refresh(p) : null;
+                    if (autoSweep && p.status === 'paid' && funding?.checkoutConfirmed >= BigInt(p.amount))
+                        await sweep(p, { firstBlock: true });
                 }
                 catch (error) {
                     await db.prepare('UPDATE payments SET settlement_error=? WHERE id=?').run(error.status ? error.message : 'Chain service unavailable; retrying safely', p.id);
@@ -316,5 +325,5 @@ export async function settlement({ db, keys, wallets, rpc, assetFor, confirmatio
             running = false;
         }
     }
-    return { balances, refresh, quote, sweep, tick };
+    return { balances, refresh, quote, sweep, sweepDestination, tick };
 }

@@ -8,10 +8,14 @@ export async function walletStore(db, keys, activeNetworks = evmNetworks, defaul
     merchant_id TEXT NOT NULL, network TEXT NOT NULL, address TEXT NOT NULL UNIQUE,
     key_cipher TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(merchant_id,network)
   )`);
+    const shared = defaultNetwork === 'ethereum';
+    const legacy = (merchantId, network) => shared && network !== 'ethereum'
+        ? db.prepare('SELECT * FROM network_wallets WHERE merchant_id=? AND network=?').get(merchantId, network)
+        : null;
     const get = async (merchantId, network = defaultNetwork) => {
         if (!activeNetworks.some(n => n.id === network && n.family === 'evm'))
             throw Error('Unsupported EVM wallet network');
-        if (network !== 'ethereum') {
+        if (!shared && network !== 'ethereum') {
             let wallet = await db.prepare('SELECT * FROM network_wallets WHERE merchant_id=? AND network=?').get(merchantId, network);
             if (!wallet) {
                 const signer = Wallet.createRandom();
@@ -36,5 +40,20 @@ export async function walletStore(db, keys, activeNetworks = evmNetworks, defaul
                     await get(id, network.id);
             }
         })();
-    return { get, signer: async (merchantId, network = defaultNetwork) => new Wallet(keys.decrypt((await get(merchantId, network)).key_cipher, network === 'ethereum' ? `account:${merchantId}` : `account:${merchantId}:${network}`)) };
+    async function owned(merchantId, network = defaultNetwork, address) {
+        const primary = await get(merchantId, network);
+        if (!address || primary.address.toLowerCase() === address.toLowerCase()) return primary;
+        const previous = await legacy(merchantId, network);
+        if (previous?.address.toLowerCase() === address.toLowerCase()) return previous;
+        throw Object.assign(Error('Choose a wallet address owned by this account on the selected network.'), { status:400 });
+    }
+    async function signer(merchantId, network = defaultNetwork, address) {
+        const wallet = await owned(merchantId, network, address);
+        const context = wallet.network ? `account:${merchantId}:${wallet.network}` : `account:${merchantId}`;
+        const signer = new Wallet(keys.decrypt(wallet.key_cipher, context));
+        if (signer.address.toLowerCase() !== wallet.address.toLowerCase())
+            throw Object.assign(Error('The signing key does not match the selected wallet.'), { status:503 });
+        return signer;
+    }
+    return { get, legacy, owned, signer };
 }

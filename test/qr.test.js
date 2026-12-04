@@ -24,7 +24,7 @@ test('networks without a payment URI use the deposit address, and confirmed invo
  const payment={id:'p',status:'pending',amount:'1000000',address,expires_at:new Date(now+60000).toISOString()};
  const db={prepare:()=>({get:()=>payment})};
  const app=express();
- installCheckout(app,{db,assetFor:()=>({network:'tron',symbol:'TRX',decimals:6}),settlements:{refresh:async()=>({latest:0n,confirmed:0n})},now:()=>now});
+ installCheckout(app,{db,auth:(req,res,next)=>next(),assetFor:()=>({network:'tron',symbol:'TRX',decimals:6}),settlements:{refresh:async()=>({latest:0n,confirmed:0n})},now:()=>now});
  const request=client(app),path='/api/checkout/'+token+'/qr.svg';
  const qr=await request(path,'');assert.equal(qr.status,200);assert.equal(qr.body,paymentQrSvg(address));
  payment.status='paid';assert.equal((await request(path,'')).status,410);

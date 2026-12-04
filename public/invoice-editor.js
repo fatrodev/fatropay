@@ -85,8 +85,29 @@ function listInvoices() {
             try { await navigator.clipboard.writeText(link.href); $('status').textContent = 'Invoice link copied.'; }
             catch { $('status').textContent = link.href; }
         };
-        actions.append(link, copy);
-        li.append(node('strong', invoice.number + ' · ' + usd(invoice.total_cents)), node('p', invoice.customer), actions);
+        const pdf = node('a', 'Download PDF', 'wallet-docs-link');
+        pdf.href = '/api' + invoice.invoice_url + '/pdf';
+        pdf.download = invoice.number + '.pdf';
+        actions.append(link, copy, pdf);
+        if (invoice.can_delete) {
+            const remove = node('button', 'Delete invoice', 'secondary invoice-delete');
+            remove.type = 'button';
+            remove.onclick = async () => {
+                if (!confirm('Delete ' + invoice.number + '? Its public link will stop working.')) return;
+                remove.disabled = true;
+                try {
+                    await api('/invoices/' + invoice.invoice_url.split('/').at(-1), {method:'DELETE'});
+                    published = published.filter(entry => entry.invoice_url !== invoice.invoice_url);
+                    listInvoices();
+                    $('status').textContent = invoice.number + ' deleted.';
+                } catch (error) {
+                    $('status').textContent = error.message;
+                    remove.disabled = false;
+                }
+            };
+            actions.append(remove);
+        }
+        li.append(node('strong', invoice.number + ' · ' + usd(invoice.total_cents)), node('p', invoice.customer + (invoice.can_delete ? ' · Unpaid' : '')), actions);
         return li;
     }) : [node('li', 'No invoices yet.')]));
 }

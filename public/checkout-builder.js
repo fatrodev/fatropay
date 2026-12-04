@@ -1,6 +1,6 @@
 import { deviceTimeZone, formatScheduleTime } from './schedule-time.js';
 import { missingScheduleDetails } from './schedule-draft.js';
-import { invoicePreviewUrl, openInvoiceEditor } from './invoice-editor.js';
+import { invoicePreviewUrl, openInvoiceEditor } from './invoice-editor.js?v=pdf';
 
 (() => {
     const $ = id => document.getElementById('builder-' + id);
@@ -39,17 +39,41 @@ import { invoicePreviewUrl, openInvoiceEditor } from './invoice-editor.js';
     let invoiceDraft, transferDraft, checkoutAction, scheduleDrafts = [], activeTask, conversation = [], pendingEntries = [], chats = [], chatId, revision = 0;
     const greeting = 'Hi! Tell me what you’d like to do. I can build a checkout, draft an invoice, look up payments or balances, or help you prepare an instant or scheduled transfer.';
 
-    async function request(action, body) {
+    async function request(action, body, onReply) {
         const signal = AbortSignal.timeout(action === '/draft' ? 32000 : 10000);
         try {
             return await api('/checkout-builder' + action, {
-                signal, ...(body ? { method:'POST', body:JSON.stringify(body) } : {})
-            });
+                signal, ...(body ? { method:'POST', body:JSON.stringify(body) } : {}),
+                ...(onReply ? { headers:{ Accept:'application/x-ndjson' } } : {})
+            }, onReply ? response => readDraft(response, onReply) : undefined);
         } catch (error) {
             if (error.name === 'TimeoutError' || signal.aborted)
                 throw Error(action === '/draft' ? 'The AI took too long to reply. Try again.' : 'The chat request timed out. Try again.');
             throw error;
         }
+    }
+
+    async function readDraft(response, onReply) {
+        if (!response.headers.get('Content-Type')?.startsWith('application/x-ndjson') || !response.body)
+            return response.json();
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        let pending = '';
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) throw Error('The AI reply was interrupted. Try again.');
+                pending += decoder.decode(value, { stream:true });
+                const lines = pending.split('\n');
+                pending = lines.pop();
+                for (const line of lines) {
+                    if (!line) continue;
+                    const event = JSON.parse(line);
+                    if (event.error) throw Error(event.error);
+                    if (event.result) return event.result;
+                    if (typeof event.text === 'string') onReply(event.text);
+                }
+            }
+        } finally { reader.releaseLock(); }
     }
 
     function appendReplyText(bubble, text) {
@@ -573,7 +597,16 @@ import { invoicePreviewUrl, openInvoiceEditor } from './invoice-editor.js';
         message('user', prompt);
         const waiting = displayMessage('assistant', 'Fatropay AI is thinking…');
         waiting.classList.add('merchant-chat-waiting');
-        waiting.querySelector('.support-message').setAttribute('role', 'status');
+        const replyBubble = waiting.querySelector('.support-message');
+        replyBubble.setAttribute('role', 'status');
+        const streamReply = text => {
+            const timeline = $('timeline');
+            const follow = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 80;
+            waiting.classList.remove('merchant-chat-waiting');
+            replyBubble.removeAttribute('role');
+            replyBubble.textContent = text;
+            if (follow) scrollToLatest();
+        };
         scrollToLatest();
         void run(send, async () => {
             try {
@@ -596,7 +629,7 @@ import { invoicePreviewUrl, openInvoiceEditor } from './invoice-editor.js';
                 if (installReply?.action) checkoutAction = installReply.action;
                 const reference_image = await screenshotData(file);
                 const result = installReply ? { message:installReply.message } :
-                    await request('/draft', { prompt, reference_image, conversation:context, time_zone:deviceTimeZone() });
+                    await request('/draft', { prompt, reference_image, conversation:context, time_zone:deviceTimeZone() }, streamReply);
                 waiting.remove();
                 if (!result.draft) {
                     activeTask = null;

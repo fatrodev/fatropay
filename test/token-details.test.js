@@ -7,11 +7,11 @@ import { sqliteDatabase } from '../src/database.js';
 import { installTokenDetails } from '../src/token-details.js';
 import { walletHistory } from '../src/wallet-history.js';
 
-test('token history combines direct wallet receipts with checkout and outgoing activity without counting settlements twice', async () => {
+test('token history combines direct wallet receipts with settled checkout funds and outgoing activity without counting settlements twice', async () => {
     const db = sqliteDatabase(new Database(':memory:'));
     await db.exec(`
       CREATE TABLE payments(id,merchant_id,network,currency,amount,created_at,expires_at,received_at,status,reference,checkout_token,received_amount,address);
-      CREATE TABLE sweeps(payment_id,tx_hash);
+      CREATE TABLE sweeps(id,payment_id,tx_hash,status,amount_units,amount,created_at);
       CREATE TABLE withdrawals(id,merchant_id,asset_id,network,amount_units,created_at,status,tx_hash,source,destination);
     `);
     const asset = { id:'ethereum:USDC', network:'ethereum', symbol:'USDC', decimals:6, contract:'0x'+'1'.repeat(40) };
@@ -21,7 +21,10 @@ test('token history combines direct wallet receipts with checkout and outgoing a
     const time = n => new Date(clock - n * 1000).toISOString();
     await db.prepare('INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
         .run('checkout-id','merchant','ethereum','USDC','1000000',time(1),time(0),time(1),'swept','Workshop','checkout-token','1000000',address);
-    await db.prepare('INSERT INTO sweeps VALUES(?,?)').run('checkout-id',tx(1));
+    await db.prepare('INSERT INTO payments VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        .run('unswept-id','merchant','ethereum','USDC','1000000',time(0),time(0),time(0),'paid','Unswept','unswept-token','1000000',address);
+    await db.prepare('INSERT INTO sweeps VALUES(?,?,?,?,?,?,?)')
+        .run('sweep-id','checkout-id',tx(1),'confirmed','995000','0.995',time(1));
     await db.prepare('INSERT INTO withdrawals VALUES(?,?,?,?,?,?,?,?,?,?)')
         .run('withdrawal-id','merchant',asset.id,'ethereum','3000000',time(2),'confirmed',tx(2),address,'0x'+'4'.repeat(40));
     const transfers = Array.from({length:27},(_,i)=>({
@@ -46,7 +49,7 @@ test('token history combines direct wallet receipts with checkout and outgoing a
     });
     const app = express();
     installTokenDetails(app,{
-        db, assets:[asset], now:()=>clock,
+        db, assets:[asset], assignedWallet:async()=>address,
         requireSession:(req,res,next)=>{if(req.headers.cookie!=='session=fixture')return res.sendStatus(401);req.merchant={id:'merchant'};next();},
         walletActivity:(...args)=>fail ? Promise.reject(Error('indexer offline')) : source(...args)
     });
@@ -58,22 +61,30 @@ test('token history combines direct wallet receipts with checkout and outgoing a
         const get = async (query='') => (await fetch(base+query,{headers:{cookie:'session=fixture'}})).json();
         const first = await get();
         assert.equal(first.data.length,25);
-        assert.equal(first.data[0].checkout_url,'/pay/checkout-token');
+        assert.equal(first.data[0].id,'sweep-id');
+        assert.equal(first.data[0].amount,'0.995');
+        assert.equal(first.data[0].destination,address);
+        assert.ok(first.data.every(row=>!row.checkout_url && row.id!=='unswept-id'));
         assert.equal(first.data[1].direction,'outgoing');
         assert.equal(first.data[2].direction,'incoming');
-        assert.equal(first.data[2].source,'wallet');
         assert.equal(first.data[2].status,'confirmed');
         assert.equal(first.data[2].amount,'2.0');
         assert.match(first.data[2].transaction_url,/^https:\/\/etherscan.io\/tx\//);
         assert.equal(first.data[1].transaction_hash, tx(2));
         assert.equal(first.data[1].from_address, address);
-        assert.ok(first.data.every(row=>row.transaction_hash!==tx(1)));
+        assert.equal(first.data.filter(row=>row.transaction_hash===tx(1)).length,1);
         assert.equal(first.data.filter(row=>row.transaction_hash===tx(2)).length,1);
         assert.equal(first.data.find(row=>row.transaction_hash===tx(4)).amount,'2.0');
         const next = await get('?before='+encodeURIComponent(first.next));
         assert.equal(next.data.length,2);
         assert.equal(next.next,null);
         assert.equal(new Set([...first.data,...next.data].map(row=>row.id)).size,27);
+        await db.prepare("UPDATE sweeps SET status='broadcast' WHERE id='sweep-id'").run();
+        const included = (await get()).data.filter(row=>row.transaction_hash===tx(1));
+        assert.equal(included.length,1);
+        assert.equal(included[0].direction,'incoming');
+        assert.equal(included[0].included,true);
+        await db.prepare("UPDATE sweeps SET status='confirmed' WHERE id='sweep-id'").run();
         fail = true;
         const fallback = await get();
         assert.equal(fallback.wallet_history_unavailable,true);
@@ -176,4 +187,25 @@ test('the background worker emails a confirmed wallet deposit once without a das
         assert.match(messages[0].message,/2.5 USDC on Ethereum/);
         assert.match(messages[0].message,/direct-wallet-payment/);
     } finally { await db.close(); }
+});
+
+test('EVM wallet history returns deposits on both the shared and previous network addresses', async () => {
+    const primary = '0x' + '1'.repeat(40), legacy = '0x' + '2'.repeat(40);
+    const now = Date.parse('2026-12-03T12:00:00.000Z'), seen = new Set();
+    const history = walletHistory({
+        assignedWallet:async()=>primary, legacyWallet:async()=>legacy, now:()=>now, confirmations:12,
+        rpc:async()=>({getBlockNumber:async()=>50,send:async (_, [filter])=>{
+            if (filter.fromAddress) return {transfers:[]};
+            seen.add(filter.toAddress);
+            return {transfers:[{
+                hash:'0x'+'3'.repeat(64), uniqueId:filter.toAddress, category:'external',
+                from:'0x'+'4'.repeat(40), to:filter.toAddress, blockNum:'0x32',
+                rawContract:{value:filter.toAddress===primary?'0x1':'0x2'}, metadata:{blockTimestamp:new Date(now).toISOString()}
+            }]};
+        }})
+    });
+    const rows = await history({id:'bsc:BNB',network:'bsc',symbol:'BNB'},'merchant');
+    assert.deepEqual(seen,new Set([primary,legacy]));
+    assert.equal(new Set(rows.map(row=>row.id)).size,2);
+    assert.deepEqual(rows.map(({destination,amount})=>[destination,amount]),[[primary,'1'],[legacy,'2']]);
 });

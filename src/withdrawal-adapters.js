@@ -17,6 +17,7 @@ export function chainWithdrawalAdapter(driver){
   prepareWithdrawal:driver.prepareWithdrawal,
   maximumWithdrawal:options=>driver.prepareWithdrawal({...options,sendAll:true}),
   state:async w=>{await checkSaved(w);return driver.status(w.tx_hash,JSON.parse(w.meta));},
+  ...(driver.inspectWithdrawal ? {inspect:async w=>{await checkSaved(w);return driver.inspectWithdrawal(w.tx_hash);}} : {}),
   broadcast:async w=>{await checkSaved(w);return driver.broadcast(w.raw_tx);},
  };
 }
@@ -25,5 +26,6 @@ export function coreWithdrawalAdapter(service){return {
  prepareWithdrawal:service.prepareWithdrawal,
  maximumWithdrawal:options=>service.prepareWithdrawal({...options,sendAll:true}),
  state:async w=>{await checkSaved(w);return service.withdrawalState(w);},
+ inspect:async w=>{await checkSaved(w);return service.inspectWithdrawal(w);},
  broadcast:async w=>{await checkSaved(w);return service.withdrawalBroadcast(w);},
 };}

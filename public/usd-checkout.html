@@ -7,7 +7,7 @@
   <title>Select payment token · Fatropay</title>
   <link rel="stylesheet" href="/checkout.css">
   <link rel="stylesheet" href="/usd-checkout.css">
-<link rel="stylesheet" href="/icons.css"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="stylesheet" href="/mobile.css"></head>
+<link rel="stylesheet" href="/icons.css"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head>
 <body>
   <header class="brand"><a href="/">◈ fatropay</a><span>Secure crypto payment</span></header>
   <main class="checkout usd-checkout">
@@ -21,7 +21,7 @@
     </section>
     <form id="selection" hidden>
       <label for="asset">Token and network</label>
-      <select id="asset" required></select>
+      <select data-token-picker id="asset" required></select>
       <p id="token-availability" class="muted" hidden>Only one token and network option currently has a quote. You can refresh the options before choosing.</p>
       <div id="quote-summary" class="quote-summary" role="status" aria-live="polite" hidden>
         <span class="eyebrow">AMOUNT TO SEND</span>
@@ -34,6 +34,6 @@
     <button id="retry" type="button" hidden>Refresh payment options</button>
     <footer>Powered by Fatropay <span>Crypto payments, connected.</span></footer>
   </main>
-  <script src="/amount-format.js"></script><script src="/usd-checkout.js" defer></script>
+  <script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/usd-checkout.js?v=token-picker" defer></script>
 </body>
 </html>

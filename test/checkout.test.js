@@ -51,10 +51,12 @@ test('dashboard-created payments have a private shareable checkout and an immuta
         await s.db.close();
     }
 });
-test('expiry disables payment instructions server-side but late funds are still detected', async () => {
+test('a payment mined after expiry is recorded as late without redirecting', async () => {
     const s = await setup();
     try {
-        const { payment, publicPath } = await invoice(s);
+        const { m, payment, publicPath } = await invoice(s);
+        const success_url = 'https://store.example/payment-confirmed';
+        await s.request('/api/v1/checkout-settings', m.api_key, 'PUT', { success_url });
         s.advance(30 * 60000);
         let response = (await s.request(publicPath, '')).body;
         assert.equal(response.status, 'expired');
@@ -63,12 +65,9 @@ test('expiry disables payment instructions server-side but late funds are still 
         s.fund('1', '0');
         s.advance(6000);
         response = (await s.request(publicPath, '')).body;
-        assert.equal(response.status, 'late_confirming');
-        assert.equal(response.can_pay, false);
-        s.fund('1');
-        s.advance(6000);
-        response = (await s.request(publicPath, '')).body;
         assert.equal(response.status, 'late_payment');
+        assert.equal(response.success_url, null);
+        assert.equal((await s.request(payment.checkout_url + '/confirmed', '')).status, 404);
         assert.equal(response.can_pay, false);
         assert.equal((await s.db.prepare('SELECT status FROM payments WHERE id=?').get(payment.id)).status, 'paid');
     }
@@ -76,15 +75,24 @@ test('expiry disables payment instructions server-side but late funds are still 
         await s.db.close();
     }
 });
-test('full payment observed before expiry may confirm after the deadline without becoming late', async () => {
+test('first-block payments confirm before settlement depth and expose the configured success URL', async () => {
     const s = await setup();
     try {
-        const { publicPath } = await invoice(s);
+        const { m, payment, publicPath } = await invoice(s);
+        const success_url = 'https://store.example/payment-confirmed';
+        assert.equal((await s.request('/api/v1/checkout-settings', '', 'PUT', { success_url })).status, 401);
+        assert.equal((await s.request('/api/v1/checkout-settings', m.api_key, 'PUT', { success_url: 'javascript:alert(1)' })).status, 400);
+        assert.equal((await s.request('/api/v1/checkout-settings', m.api_key, 'PUT', { success_url })).body.success_url, success_url);
+        assert.equal((await s.request(publicPath, '')).body.success_url, null);
         s.advance(29 * 60000);
         s.fund('1', '0');
         let result = (await s.request(publicPath, '')).body;
-        assert.equal(result.status, 'confirming');
+        assert.equal(result.status, 'paid');
+        assert.equal(result.confirmations_required, 1);
+        assert.equal(result.confirmed_received_amount, '1.0');
+        assert.equal(result.success_url, success_url);
         assert.equal(result.can_pay, false);
+        assert.equal((await s.request('/api/v1/payments/' + payment.id + '/fees', m.api_key)).status, 409);
         s.advance(2 * 60000);
         s.fund('1');
         result = (await s.request(publicPath, '')).body;
@@ -99,6 +107,28 @@ test('full payment observed before expiry may confirm after the deadline without
         assert.equal(result.confirmed_received_amount, '1.0');
     }
     finally {
+        await s.db.close();
+    }
+});
+test('paid checkouts with no custom success URL redirect to a dedicated Fatropay receipt', async () => {
+    const s = await setup();
+    try {
+        const { payment, publicPath } = await invoice(s);
+        const receiptPath = payment.checkout_url + '/confirmed';
+        assert.equal((await s.request(receiptPath, '')).status, 404);
+        await s.db.prepare('UPDATE payments SET reference=? WHERE id=?').run('<order> & co', payment.id);
+        s.fund('1', '0');
+        const result = (await s.request(publicPath, '')).body;
+        assert.equal(result.success_url, receiptPath);
+        const receipt = await s.request(result.success_url, '');
+        assert.equal(receipt.status, 200);
+        assert.equal(receipt.headers['cache-control'], 'no-store');
+        assert.match(receipt.body, /<h1>Payment confirmed<\/h1>/);
+        assert.match(receipt.body, /Test merchant/);
+        assert.match(receipt.body, /1\.0 ETH/);
+        assert.match(receipt.body, /&lt;order&gt; &amp; co/);
+        assert.doesNotMatch(receipt.body, /id="instructions"/);
+    } finally {
         await s.db.close();
     }
 });

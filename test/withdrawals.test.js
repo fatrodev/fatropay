@@ -31,6 +31,21 @@ async function setup({tokens=[],offline=false,dbPath=':memory:',existing=false,s
 async function quote(s,body={}){return s.user.request('/api/v1/withdrawals/quote','POST',{asset_id:'ethereum:ETH',amount:'0.5',destination:Wallet.createRandom().address,...body});}
 async function submit(s,id,credential=pin){return s.user.request('/api/v1/withdrawals','POST',{quote_id:id,pin:credential});}
 
+test('recipient validation checks the selected network without creating a quote', async()=>{
+ const s=await setup({withPin:false});
+ const path='/api/v1/withdrawals/validate-recipient';
+ try{
+  const destination=Wallet.createRandom().address, body={asset_id:'ethereum:ETH',destination};
+  assert.equal((await s.request(path,'','POST',body)).status,401);
+  assert.equal((await s.user.request(path,'POST',body,{'x-csrf-token':''})).status,403);
+  assert.deepEqual((await s.user.request(path,'POST',body)).body,{destination});
+  assert.equal((await s.user.request(path,'POST',{...body,destination:'1BoatSLRHtKNngkdXEeobR76b53LETtpyT'})).status,400);
+  assert.equal((await s.user.request(path,'POST',{...body,destination:'0x'+'0'.repeat(40)})).status,400);
+  assert.equal((await s.db.prepare('SELECT COUNT(*) AS count FROM withdrawal_quotes').get()).count,0);
+  assert.equal(s.sent.length,0);
+ }finally{await s.db.close();}
+});
+
 test('withdrawal requires a session, CSRF and transaction PIN; integration keys cannot authorize spending',async()=>{
  const s=await setup();try{
   const key=(await s.user.request('/api/account/api-key','POST',{pin})).body.api_key;
@@ -49,9 +64,43 @@ test('native withdrawal signs the exact reviewed amount and destination and retu
   const tx=Transaction.from(s.sent[0]);assert.equal(tx.to,destination);assert.equal(tx.value,parseEther('0.5'));assert.equal(tx.chainId,1n);assert.equal(tx.from,q.body.source);
   for(const name of ['raw_tx','key_cipher','password','privateKey','meta'])assert.equal(Object.hasOwn(result.body,name),false);
   const list=await s.user.request('/api/v1/withdrawals');assert.equal(list.body.data.length,1);assert.equal(JSON.stringify(list.body).includes(s.sent[0]),false);
+  s.receipts.set(tx.hash,{status:1,blockNumber:100});
+  const included=await s.user.request('/api/v1/withdrawals/'+result.body.id+'/refresh','POST',{});
+  assert.equal(included.body.status,'broadcast');
+  assert.deepEqual(included.body.confirmation_progress,{count:1,required:12});
+  assert.equal((await s.db.prepare('SELECT status FROM withdrawals WHERE id=?').get(result.body.id)).status,'broadcast');
   s.receipts.set(tx.hash,{status:1,blockNumber:80});
   const refreshed=await s.user.request('/api/v1/withdrawals/'+result.body.id+'/refresh','POST',{});assert.equal(refreshed.body.status,'confirmed');
  }finally{await s.db.close();}
+});
+
+test('an assigned Ethereum wallet can spend a deposit as soon as it is included', async () => {
+ const s=await setup();
+ try {
+  s.provider.getBalance=async (_address,blockTag)=>typeof blockTag==='number'?0n:parseEther('2');
+  const balance=await s.user.request('/api/v1/wallet/receive-balance/ethereum%3AETH');
+  assert.equal(balance.status,200);
+  assert.deepEqual(balance.body,{balance:'2.0',confirmed_balance:'0.0',available_balance:'2.0'});
+  const q=await quote(s);
+  assert.equal(q.status,201);
+  assert.equal((await submit(s,q.body.id)).status,202);
+  assert.equal(s.sent.length,1);
+ } finally { await s.db.close(); }
+});
+
+test('an included ERC-20 deposit is available for Max before the full confirmation depth', async () => {
+ const s=await setup({tokens:[{symbol:'USDC',name:'USD Coin',network:'ethereum',contract:'0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48',decimals:6}]});
+ try {
+  const call=s.provider.call;
+  s.provider.call=async tx=>tx.data.startsWith(erc20.getFunction('balanceOf').selector)&&typeof tx.blockTag==='number'
+   ? erc20.encodeFunctionResult('balanceOf',[0n]) : call(tx);
+  const balance=await s.user.request('/api/v1/wallet/receive-balance/ethereum%3AUSDC');
+  assert.deepEqual(balance.body,{balance:'2.0',confirmed_balance:'0.0',available_balance:'2.0'});
+  const max=await quote(s,{asset_id:'ethereum:USDC',amount:undefined,send_all:true});
+  assert.equal(max.status,201);
+  assert.equal(max.body.amount,'2.0');
+  assert.equal((await submit(s,max.body.id)).status,202);
+ } finally { await s.db.close(); }
 });
 
 test('retry after an uncertain broadcast reuses the same signed transaction and quote',async()=>{

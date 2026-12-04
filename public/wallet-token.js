@@ -73,8 +73,10 @@ globalThis.FatropayToken = (() => {
         wallet = nextWallet;
         const params = new URLSearchParams(location.search);
         group = FatropayAssets.group(wallet.assets).find(asset => asset.symbol === params.get('token'));
+        const openingToken = Boolean(group) && page.hidden;
         page.hidden = !group;
         home.hidden = Boolean(group);
+        if (openingToken) page.dispatchEvent(new Event('wallet:token-open'));
         if (!group) {
             if (routeKey) { chartRequest++; chartObserver?.disconnect(); historyRequest++; historyLoading = false; }
             selected = routeKey = null;
@@ -114,14 +116,18 @@ globalThis.FatropayToken = (() => {
         const available = selected.configured !== false;
         const rows = [
             ['Total across networks', balance(group.balance, group) + (!hidden && group.partial && group.networks.length > 1 ? ' (partial data)' : '')],
-            ['Balance on this network', balance(selected.balance, selected)],
-            ['Confirmed on this network', balance(selected.confirmed_balance, selected)],
+            [selected.legacy_wallet ? 'Main wallet balance' : 'Balance on this network', balance(selected.balance, selected)],
+            ['Available on this network', balance(selected.available_balance ?? selected.confirmed_balance, selected)],
+            ...(selected.legacy_wallet ? [
+                ['Previous network wallet balance', balance(selected.legacy_wallet.balance, selected)],
+                ['Previous network wallet address', selected.legacy_wallet.address]
+            ] : []),
             ['Network', selected.network_name + (available ? '' : ' · Unavailable')],
             [selected.contract ? 'Token contract' : 'Asset type', selected.contract || 'Native coin']
         ];
         $('details').replaceChildren(...rows.flatMap(([label,value]) => [element('dt',label), element('dd',value)]));
         $('receive').disabled = !available || !selected.address;
-        $('send').disabled = !available || !selected.address || selected.confirmed_balance === null;
+        $('send').disabled = !available || !selected.address || (selected.available_balance ?? selected.confirmed_balance ?? selected.legacy_wallet?.available_balance) == null;
     }
     $('receive').onclick = () => openTokenTransfer('receive', selected);
     $('swap').onclick = () => openWalletSwap(selected);
@@ -306,32 +312,28 @@ globalThis.FatropayToken = (() => {
             if (request !== historyRequest) return;
             for (const item of data.data) {
                 const row = element('li'), time = new Date(item.created_at).toLocaleString();
-                const heading = item.source === 'wallet' ? 'Wallet deposit' :
-                    item.direction === 'incoming' ? item.reference || 'Incoming payment' : 'Outgoing transfer';
-                const receipt = item.direction === 'outgoing' || item.source === 'wallet' || item.received;
-                const control = element(receipt ? 'button' : item.checkout_url ? 'a' : 'div');
-                control.className = 'transaction-row';
-                if (receipt) {
-                    control.type = 'button';
-                    control.onclick = () => openTransactionReceipt({ ...item, source:item.from_address,
-                        destination:item.destination || asset.address, currency:asset.symbol, network_name:asset.network_name });
-                } else if (item.checkout_url) control.href = item.checkout_url;
                 const incoming = item.direction === 'incoming';
+                const heading = incoming ? 'Received' : 'Sent';
+                const control = element('button');
+                control.className = 'transaction-row';
+                control.type = 'button';
+                control.onclick = () => openTransactionReceipt({ ...item, source:item.from_address,
+                    destination:item.destination || asset.address, currency:asset.symbol, network_name:asset.network_name });
                 const icon = element('span', null, 'transaction-direction-icon');
                 icon.dataset.direction = item.direction;
                 icon.append(FatropayIcon(incoming ? 'arrow-down-left' : 'arrow-up-right'));
                 const summary = element('span', null, 'transaction-row-summary');
                 summary.append(element('strong', heading), element('small', time));
                 const total = element('span', null, 'transaction-row-amount');
-                total.append(element('strong', amount(item.amount, asset)), element('small', item.status.replaceAll('_',' ')));
+                total.append(element('strong', amount(item.amount, asset)), element('small', item.included ? 'Received' : item.status.replaceAll('_',' ')));
                 control.append(icon, summary, total, FatropayIcon('arrow-right'));
                 row.append(control);
                 list.append(row);
             }
             cursor = data.next;
             more.hidden = !cursor;
-            status.textContent = data.wallet_history_unavailable ? 'Wallet deposits are temporarily unavailable. Checkout and transfer records are still shown.' :
-                list.children.length ? '' : 'No payment or transfer activity on this network yet.';
+            status.textContent = data.wallet_history_unavailable ? 'Wallet deposits are temporarily unavailable. Saved transfers are still shown.' :
+                list.children.length ? '' : 'No sends or receives on this network yet.';
         } catch (error) {
             if (request === historyRequest) status.textContent = error.message;
         } finally {

@@ -111,7 +111,6 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
         }))});
     });
     app.post(route + '/quote', requireSession, async (req,res) => {
-        requireTransactionPin(req);
         ready();
         const {from,to,amount} = terms(req.body.from,req.body.to,req.body.amount);
         const requested = amountUnits(amount,from);

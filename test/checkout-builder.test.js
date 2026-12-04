@@ -220,3 +220,70 @@ test('a QIE-only checkout draft and published link keep QIE Mainnet as the sole 
         await service.db.close();
     }
 });
+
+test('AI adapter streams reply text before the complete structured checkout', async () => {
+    const output = { operation:'checkout', assistant_message:'A "workshop" checkout is ready.', ...design };
+    const json = JSON.stringify(output);
+    const split = json.indexOf('\\"') + 1;
+    const events = [
+        { type:'response.output_text.delta', delta:json.slice(0,split) },
+        { type:'response.output_text.delta', delta:json.slice(split) },
+        { type:'response.completed' }
+    ].map(event => 'data: ' + JSON.stringify(event) + '\r\n\r\n').join('');
+    const encoder = new TextEncoder(), replies = [];
+    const generate = checkoutAi({apiKey:'fixture', fetcher:async (_,options) => {
+        const body = JSON.parse(options.body);
+        assert.equal(body.stream,true);
+        assert.deepEqual(body.text.format.schema.required.slice(0,2),['operation','assistant_message']);
+        return new Response(new ReadableStream({start(controller) {
+            controller.enqueue(encoder.encode(events.slice(0,38)));
+            controller.enqueue(encoder.encode(events.slice(38)));
+            controller.close();
+        }}));
+    }});
+    assert.deepEqual(await generate({prompt:'Draft a checkout',assets:[],onReply:text=>replies.push(text)}),output);
+    assert.deepEqual(replies,['A ',output.assistant_message]);
+});
+
+test('the chat endpoint emits reply text before its validated draft', async () => {
+    const {once} = await import('node:events');
+    let release;
+    const finish = new Promise(resolve => { release=resolve; });
+    const service = await createApp({
+        dbPath:':memory:', masterKey:'ab'.repeat(32), adminToken:'streaming-builder-admin-'.repeat(3), tokens:[],
+        provider:{getNetwork:async()=>({chainId:1n})},
+        providers:{bsc:{getNetwork:async()=>({chainId:56n})}},
+        draftCheckout:async ({onReply})=>{
+            onReply('Your workshop checkout is ready.');
+            await finish;
+            return {...design,operation:'checkout',framework:'hosted',assistant_message:'Your workshop checkout is ready.'};
+        }
+    });
+    const request = client(service.app);
+    const server = service.app.listen(0,'127.0.0.1');
+    await once(server,'listening');
+    try {
+        const registration = await request('/api/auth/register','','POST',
+            {name:'Streaming shop',email:'streaming@example.test',password:'valid builder password'},
+            {'content-type':'application/json','x-fatropay-client':'dashboard'});
+        const response = await fetch('http://127.0.0.1:'+server.address().port+'/api/v1/checkout-builder/draft',{
+            method:'POST',signal:AbortSignal.timeout(5000),
+            headers:{accept:'application/x-ndjson','content-type':'application/json',
+                cookie:registration.headers['set-cookie'][0].split(';')[0],'x-csrf-token':registration.body.csrf_token},
+            body:JSON.stringify({prompt:'Create a hosted checkout for my workshop.',conversation:{messages:[]}})
+        });
+        assert.match(response.headers.get('content-type'),/application\/x-ndjson/);
+        const reader = response.body.getReader(), decoder = new TextDecoder();
+        const first = await reader.read();
+        assert.deepEqual(JSON.parse(decoder.decode(first.value)),{text:'Your workshop checkout is ready.'});
+        release();
+        let remainder = '';
+        for (let chunk=await reader.read();!chunk.done;chunk=await reader.read()) remainder+=decoder.decode(chunk.value,{stream:true});
+        assert.equal(JSON.parse(remainder).result.draft.title,design.title);
+    } finally {
+        release();
+        server.closeAllConnections();
+        await new Promise(resolve=>server.close(resolve));
+        await service.db.close();
+    }
+});

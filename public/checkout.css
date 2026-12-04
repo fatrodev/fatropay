@@ -44,3 +44,15 @@
 #payment-qr-large{display:block;width:100%;height:auto;background:white;border-radius:8px}
 #qr-dialog form button{width:100%;min-height:44px}
 @media(max-width:600px){.qr-layout{grid-template-columns:116px minmax(0,1fr);gap:12px}.qr-preview span{font-size:8px}.qr-address .address-row{flex-wrap:wrap}.qr-address input{flex-basis:100%}.qr-address .address-row button{width:100%;min-height:36px;padding:8px}.qr-address #network-warning{font-size:10px;margin-bottom:0}}
+
+.confirmation-receipt dd{margin:0;text-align:right;overflow-wrap:anywhere}.ui-icon.receipt-check {
+    width: 92px;
+    height: 92px;
+    padding: 20px;
+    margin-bottom: 12px;
+    border: 1px solid #397f50;
+    border-radius: 50%;
+    background: #203e29;
+    color: #83ed9d;
+    stroke-width: 2.5;
+}

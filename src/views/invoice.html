@@ -6,8 +6,8 @@
     <meta name="robots" content="noindex,nofollow">
     <title>Invoice · Fatropay</title>
     <link rel="icon" href="/favicon.ico">
-    <link rel="stylesheet" href="/invoice.css">
-    <script type="module" src="/invoice.js"></script>
+    <link rel="stylesheet" href="/invoice.css?v=pdf">
+    <script type="module" src="/invoice.js?v=pdf"></script>
 </head>
 <body>
 <main class="invoice">
@@ -30,6 +30,7 @@
         </section>
         <section class="invoice-checkout" id="invoice-actions" hidden>
             <p id="invoice-status" role="status"></p>
+            <a id="invoice-pdf" class="invoice-download" download>Download PDF</a>
             <button id="invoice-pay" type="button">Continue to payment</button>
         </section>
         <footer>Powered by <a href="/">◈ Fatropay</a></footer>

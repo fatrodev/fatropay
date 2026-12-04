@@ -6,9 +6,9 @@
     <meta name="robots" content="noindex,nofollow">
     <title>Crypto checkout · Fatropay</title>
     <link rel="stylesheet" href="/embedded-checkout.css">
-    <script src="/amount-format.js"></script>
-    <script type="module" src="/embedded-checkout.js"></script>
-</head>
+    <script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script>
+    <script type="module" src="/embedded-checkout.js?v=token-review"></script>
+<link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head>
 <body>
 <p id="preview-notice" hidden>Checkout preview · Payments are disabled</p>
 <main class="checkout-widget">
@@ -30,15 +30,21 @@
     </form>
     <form id="choose" hidden>
         <label for="asset">Token and network</label>
-        <select id="asset" required></select>
-        <p id="quote"></p>
+        <select data-token-picker id="asset" required></select>
+        <p id="quote" role="status" aria-live="polite"></p>
         <p id="token-availability" hidden>Only one token and network option currently has a quote. You can refresh the options before choosing.</p>
-        <button id="choose-button">Confirm token and amount</button>
+        <button id="choose-button" type="submit" disabled>Show payment address and QR</button>
         <button id="refresh-tokens" type="button" class="secondary">Refresh token options</button>
         <button id="change-product" type="button" class="secondary" hidden>Choose a different product</button>
     </form>
     <section id="payment" aria-label="Payment details" hidden>
         <p id="payment-status" role="status"></p>
+        <div id="preview-payment" hidden>
+            <strong id="preview-payment-token"></strong>
+            <p>The live checkout shows a payment address and QR code here.</p>
+            <button id="preview-back" type="button" class="secondary">Back to token selection</button>
+        </div>
+        <a id="success-link" target="_top" hidden>Continue to merchant</a>
         <div id="instructions" hidden>
             <p id="amount-due"></p>
             <p id="network"></p>

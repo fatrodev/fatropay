@@ -56,7 +56,7 @@ test('registration, login, session protection, API key rotation and logout', asy
         assert.equal((await request('/api/v1/merchant', { cookie })).body.name, account.name);
         const profilePath = '/api/v1/account/profile';
         assert.equal((await request(profilePath)).status, 401);
-        assert.deepEqual((await request(profilePath, {cookie})).body, {name:account.name, username:null, email:'store@example.com', qie_id:null, two_factor_enabled:false});
+        assert.deepEqual((await request(profilePath, {cookie})).body, {name:account.name, username:null, email:'store@example.com', qie_id:null, qie_id_available:true, two_factor_enabled:false});
         assert.equal((await request(profilePath, {method:'PATCH', cookie, body:{name:'Invalid request'}})).status, 403);
         assert.equal((await request(profilePath, {method:'PATCH', cookie, csrf, body:{name:'   '}})).status, 400);
         const renamed = await request(profilePath, {method:'PATCH', cookie, csrf, body:{name:'  New store  ',username:'New.Store'}});

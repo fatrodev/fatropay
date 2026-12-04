@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
@@ -12,10 +13,10 @@ import { webhookUrl, publicWebhookAddress, resolveWebhookTarget, webhookSender }
 import { client } from './helpers/client.js';
 const config = { dbPath: ':memory:', masterKey: 'ab'.repeat(32), adminToken: 'admin'.repeat(12), tokens: [], confirmations: 3 };
 const publicTarget = async (input) => ({ url: webhookUrl(input), hostname: 'hooks.example.com', address: '8.8.8.8', family: 4 });
-async function setup(options = {}) {
+async function setup(options = {}, { firstBlockOnly = false } = {}) {
     let at = Date.now(), status = 204;
     const sent = [], balances = new Map(), receipts = new Map();
-    const provider = { getNetwork: async () => ({ chainId: 1n }), getBlockNumber: async () => 100, getBalance: async (address) => balances.get(address) || 0n, getFeeData: async () => ({ gasPrice: 1000000000n }), getTransactionCount: async () => 0, broadcastTransaction: async () => ({}), getTransactionReceipt: async (hash) => receipts.get(hash) || null };
+    const provider = { getNetwork: async () => ({ chainId: 1n }), getBlockNumber: async () => 100, getBalance: async (address, tag) => firstBlockOnly && typeof tag === 'number' ? 0n : balances.get(address) || 0n, getFeeData: async () => ({ gasPrice: 1000000000n }), getTransactionCount: async () => 0, broadcastTransaction: async () => ({}), getTransactionReceipt: async (hash) => receipts.get(hash) || null };
     const service = await createApp({ ...config, provider, now: () => at, webhookOptions: { validateTarget: publicTarget, sender: async (message) => { sent.push(message); return { status }; } }, ...options });
     return { ...service, request: client(service.app), sent, balances, receipts, now: () => at, advance: ms => { at += ms; }, setStatus: value => { status = value; } };
 }
@@ -42,6 +43,35 @@ test('endpoint secrets are encrypted, shown once, scoped to the merchant and nev
         assert.equal(event.body.includes('key_cipher'), false);
     }
     finally {
+        await s.db.close();
+    }
+});
+test('checkout sends the signed payment confirmation once at first inclusion and retries failures through the worker', async () => {
+    const s = await setup({}, { firstBlockOnly: true });
+    try {
+        const m = await merchant(s), settings = await configure(s, m), p = await payment(s, m);
+        s.balances.set(p.address, parseEther('1'));
+        s.setStatus(503);
+        const response = await s.request(p.checkout_api.status_url, '');
+        assert.equal(response.body.status, 'paid');
+        const delivery = s.db.prepare("SELECT d.status FROM webhook_deliveries d JOIN webhook_events e ON e.id=d.event_id WHERE e.type='payment.confirmed'");
+        for (let attempt = 0; attempt < 100 && (await delivery.get())?.status !== 'retrying'; attempt++)
+            await delay(10);
+        assert.equal((await delivery.get())?.status, 'retrying');
+        assert.equal(s.sent.length, 1);
+        const message = s.sent[0], event = JSON.parse(message.body);
+        assert.equal(event.type, 'payment.confirmed');
+        assert.equal(event.data.payment.confirmed_received_amount, '1.0');
+        assert.ok(verifyWebhook(message.body, message.headers['X-Fatropay-Signature'], settings.signing_secret, { now: s.now() }));
+        await s.request(p.checkout_api.status_url, '');
+        assert.equal(s.sent.length, 1);
+        s.setStatus(204);
+        s.advance(60001);
+        await s.webhooks.tick();
+        const attempts = s.sent.filter(entry => JSON.parse(entry.body).id === event.id);
+        assert.equal(attempts.length, 2);
+        assert.equal(attempts[1].headers['X-Fatropay-Attempt'], '2');
+    } finally {
         await s.db.close();
     }
 });

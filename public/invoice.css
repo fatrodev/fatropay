@@ -54,3 +54,13 @@ body {margin:0;padding:clamp(12px,4vw,52px)}
     .invoice-checkout {display:none!important}
     .invoice tr {break-inside:avoid}
 }
+
+.invoice-download {
+    padding:10px 16px;
+    border:1px solid var(--line);
+    border-radius:var(--brand-radius,9px);
+    color:var(--ink);
+    font-weight:700;
+    text-decoration:none;
+}
+.invoice-download:hover {background:var(--panel)}

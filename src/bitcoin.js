@@ -107,17 +107,22 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
             return { ...row, sats: btcSats(row.amount) };
         });
     }
+    const walletInputEligible = (row,minimum) => row.confirmations >= minimum &&
+        row.spendable !== false && row.solvable !== false && row.safe !== false &&
+        (!(row.coinbase || row.generated) || row.confirmations >= 100);
     async function balances(address) {
         const rows = await utxos(address);
         return { latest: rows.reduce((sum, r) => sum + r.sats, 0n),
-            confirmed: rows.filter(r => r.confirmations >= confirmations && r.spendable !== false && r.solvable !== false && r.safe !== false).reduce((sum, r) => sum + r.sats, 0n) };
+            confirmed: rows.filter(r => walletInputEligible(r,confirmations)).reduce((sum, r) => sum + r.sats, 0n),
+            available: rows.filter(r => walletInputEligible(r,1)).reduce((sum,r)=>sum+r.sats,0n) };
     }
     async function confirmationDetails(address){
         const rows=await utxos(address),eligible=r=>r.confirmations>=confirmations&&r.spendable!==false&&r.solvable!==false&&r.safe!==false;
         return {address,required_confirmations:confirmations,balance:formatUnits(rows.reduce((sum,r)=>sum+r.sats,0n),8),confirmed_balance:formatUnits(rows.filter(eligible).reduce((sum,r)=>sum+r.sats,0n),8),outputs:rows.map(r=>({transaction_id:r.txid,vout:r.vout,amount:formatUnits(r.sats,8),confirmations:r.confirmations,eligible:eligible(r),reason:eligible(r)?'Confirmed':r.confirmations<confirmations?`Awaiting ${confirmations} confirmations`:'Bitcoin Core marked this output unsafe or unavailable to sign'}))};
     }
-    async function quote(p) {
-        const rows = (await utxos(p.address)).filter(r => r.confirmations >= confirmations && r.spendable !== false && r.solvable !== false && r.safe !== false);
+    async function quote(p, { firstBlock = false } = {}) {
+        const minimum = firstBlock ? 1 : confirmations;
+        const rows = (await utxos(p.address)).filter(row => walletInputEligible(row, minimum));
         if (rows.length > 100)
             throw fail(409, 'Bitcoin payment has too many inputs; operator consolidation required');
         const total = rows.reduce((sum, r) => sum + r.sats, 0n);
@@ -167,7 +172,7 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
         const { raw_tx, ...out } = s;
         return { ...out, currency: 'BTC', network: 'bitcoin', destination, network_fee_currency: 'BTC' };
     };
-    async function sweep(p) {
+    async function sweep(p, options) {
         await ready();
         const destination = (await accountWallet(p.merchant_id)).address;
         let s = await db.prepare('SELECT * FROM sweeps WHERE payment_id=?').get(p.id);
@@ -190,7 +195,7 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
             }
             return { code: 200, body: publicSweep(s, destination) };
         }
-        const q = await quote(p);
+        const q = await quote(p, options);
         const inputs = q.rows.map(row => ({ txid: row.txid, vout: row.vout, sequence: 4294967294 }));
         const outputs = [{ [q.destination]: formatUnits(q.value, 8) }];
         if (q.platformFee > 0n)
@@ -231,18 +236,19 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
     async function validateWithdrawalDestination(destination) {
         await ready();
         const checked=await provider.call('validateaddress',[destination]);
-        if(!checked.isvalid||!/^([13]|bc1)/.test(destination)||!checked.scriptPubKey)throw fail(400,'Enter a valid Bitcoin mainnet destination');
+        if(!checked.isvalid||!/^([13]|bc1)/i.test(destination)||!checked.scriptPubKey)throw fail(400,'Enter a valid Bitcoin mainnet destination');
         return checked.address||destination;
     }
-    async function prepareWithdrawal({wallet,amount,destination,secret,sendAll=false}) {
+    async function prepareWithdrawal({wallet,amount,destination,secret,sendAll=false,useLatest=false}) {
+        const minimum=useLatest?1:confirmations;
         await ready();await ownedAddress(wallet.address);
         const target=await provider.call('validateaddress',[destination]);
         if(!target.isvalid||!target.scriptPubKey)throw fail(400,'Invalid Bitcoin destination');
         const rows=[];
-        for(const row of (await utxos(wallet.address)).filter(r=>r.confirmations>=confirmations&&r.spendable!==false&&r.solvable!==false&&r.safe!==false)) {
+        for(const row of (await utxos(wallet.address)).filter(r=>walletInputEligible(r,minimum))) {
             if(await db.prepare('SELECT 1 FROM bitcoin_sweep_inputs WHERE txid=? AND vout=?').get(row.txid,row.vout))continue;
             const actual=await provider.call('gettxout',[row.txid,row.vout,true]);
-            if(!actual||actual.confirmations<confirmations||actual.scriptPubKey?.hex!==row.scriptPubKey||btcSats(actual.value)!==row.sats||(actual.coinbase&&actual.confirmations<100))throw fail(409,'Bitcoin wallet outputs changed. Refresh the quote.');
+            if(!actual||actual.confirmations<minimum||actual.scriptPubKey?.hex!==row.scriptPubKey||btcSats(actual.value)!==row.sats||(actual.coinbase&&actual.confirmations<100))throw fail(409,'Bitcoin wallet outputs changed. Refresh the quote.');
             rows.push(row);
         }
         if(rows.length>100)throw fail(409,'Too many Bitcoin inputs. Operator consolidation is required');
@@ -254,7 +260,7 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
         if(amount<546n)throw fail(400,'Withdrawal is below the supported dust limit after network fees');
         let networkFee=(BigInt(bytes+31)*rate+999n)/1000n,change=total-amount-networkFee;
         if(change<294n){networkFee=total-amount;change=0n;}
-        if(!rows.length||networkFee<(BigInt(bytes)*rate+999n)/1000n||networkFee>1000000n||total<amount+networkFee)throw fail(409,'Insufficient confirmed BTC for this withdrawal and network fee');
+        if(!rows.length||networkFee<(BigInt(bytes)*rate+999n)/1000n||networkFee>1000000n||total<amount+networkFee)throw fail(409,'Insufficient available BTC for this withdrawal and network fee');
         const meta={core:true,inputs:rows.map(r=>({txid:r.txid,vout:r.vout})),destination,amount:amount.toString()};
         if(!secret)return {amount,networkFee,rentReserve:0n,meta};
         const inputs=rows.map(r=>({txid:r.txid,vout:r.vout,sequence:4294967294})),outputs=[{[destination]:formatUnits(amount,8)}];
@@ -269,13 +275,15 @@ export async function bitcoinService({ db, provider, confirmations, feeBps, asse
         if(expected.size)throw fail(503,'Bitcoin withdrawal is missing its destination');
         return {networkFee,rentReserve:0n,raw:signed.hex,hash:tx.txid,meta};
     }
-    async function withdrawalState(w) {
+    async function inspectWithdrawal(w) {
         await ready();const receipt=await knownTransaction(w.tx_hash);
-        if(!receipt)return 'unknown';
-        if(receipt.confirmations>=confirmations)return 'success';
-        if(receipt.confirmations<0)return 'failed';
-        if(receipt.abandoned)return 'expired';
-        return 'pending';
+        if(!receipt)return {state:'unknown'};
+        const count=receipt.confirmations;
+        if(count<0)return {state:'failed'};
+        if(receipt.abandoned)return {state:'expired'};
+        return {state:count>=confirmations?'success':'pending',
+            ...(Number.isSafeInteger(count)&&count>0?{confirmation_progress:{count:Math.min(count,confirmations),required:confirmations}}:{})};
     }
-    return { accountWallet, storedWallet, paymentAddress, balances,confirmationDetails, quote, sweep,validateWithdrawalDestination,prepareWithdrawal,withdrawalState,withdrawalBroadcast:async w=>{await broadcast(w);return w.tx_hash;} };
+    async function withdrawalState(w) { return (await inspectWithdrawal(w)).state; }
+    return { accountWallet, storedWallet, paymentAddress, balances,confirmationDetails, quote, sweep,validateWithdrawalDestination,prepareWithdrawal,withdrawalState,inspectWithdrawal,withdrawalBroadcast:async w=>{await broadcast(w);return w.tx_hash;} };
 }

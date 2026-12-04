@@ -36,5 +36,15 @@
         };
         frame.contentWindow.postMessage({ type:'fatropay:appearance', appearance }, src.origin);
     });
+    window.addEventListener('message', event => {
+        if (event.source !== frame.contentWindow || event.origin !== src.origin ||
+            event.data?.type !== 'fatropay:payment-confirmed') return;
+        try {
+            const url = new URL(event.data.url);
+            const defaultReceipt = url.origin === src.origin && /^\/pay\/[a-f0-9]{48}\/confirmed$/.test(url.pathname);
+            if ((url.protocol === 'https:' || defaultReceipt) && !url.username && !url.password)
+                location.replace(url.href);
+        } catch {}
+    });
     mount.append(frame);
 })();

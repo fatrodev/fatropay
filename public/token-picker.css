@@ -1,0 +1,112 @@
+select.token-picker-native {
+    position: absolute;
+    width: 1px !important;
+    height: 1px !important;
+    min-height: 0 !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden;
+    clip-path: inset(50%);
+    opacity: 0;
+    pointer-events: none;
+}
+.token-picker { min-width: 0; width: 100%; color: var(--text, #eaece7); }
+.token-picker :is(.token-picker-trigger, .token-picker-option) {
+    display: flex;
+    width: 100%;
+    min-height: 47px;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 10px;
+    margin: 0;
+    border: 1px solid var(--line, #3d4e33);
+    border-radius: 12px;
+    background: var(--surface, #172116);
+    color: inherit;
+    text-align: left;
+    box-shadow: none;
+}
+.token-picker .token-picker-trigger:hover:not(:disabled),
+.token-picker .token-picker-option:hover:not(:disabled),
+.token-picker .token-picker-option[aria-selected="true"] {
+    background: color-mix(in srgb, var(--brand-accent, var(--lime, #c4ee79)) 14%, var(--surface, #172116));
+}
+.token-picker :is(button,input):focus-visible {
+    outline: 2px solid var(--brand-accent, var(--lime, #c4ee79));
+    outline-offset: 2px;
+}
+.token-picker img { flex: none; object-fit: contain; border-radius: 50%; }
+.token-picker .ui-icon { width: 16px; height: 16px; flex: none; margin-inline-start: auto; }
+.token-picker-label { flex: 1; min-width: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.token-picker-label strong, .token-picker-label small { display: block; }
+.token-picker-label strong { font-size: 14px; }
+.token-picker-label small { margin-top: 2px; color: var(--muted, #a4b49b); font-size: 11px; }
+.token-picker-panel { padding: 7px; margin-top: 6px; border: 1px solid var(--line, #3d4e33); border-radius: 13px; }
+.token-picker-panel [type="search"] {
+    width: 100%; min-width: 0; margin: 0 0 8px; padding: 8px 9px;
+    background: var(--surface, #172116); color: inherit;
+    border: 1px solid var(--line, #3d4e33); border-radius: 8px;
+}
+.token-picker-options { display: grid; gap: 3px; max-height: 260px; padding: 2px; overflow-y: auto; }
+.token-picker .token-picker-option { border-color: transparent; background: transparent; }
+.token-picker-empty { margin: 8px; font-size: 12px; }
+.token-picker [hidden] { display: none !important; }
+
+.token-picker .token-picker-popup {
+    box-sizing: border-box;
+    width: min(460px, calc(100% - 24px));
+    max-height: calc(100dvh - 24px);
+    margin: auto;
+    padding: clamp(16px, 4vw, 24px);
+    border-radius: 20px;
+    background: var(--surface, #172116);
+    color: var(--text, #eaece7);
+}
+.token-picker-popup::backdrop { background: #060a08a8; backdrop-filter: blur(4px); }
+.token-picker-popup header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
+.token-picker-popup h2 { margin: 0; font-size: 19px; }
+.token-picker-popup .close-modal { display: grid; place-items: center; }
+.token-picker-popup .close-modal .ui-icon { margin: 0; }
+.token-picker-popup .token-picker-options { max-height: min(460px, 55dvh); overscroll-behavior: contain; }
+.token-picker-popup .token-picker-option { min-height: 52px; padding-inline: 11px; }
+
+.token-network-row { position: relative; isolation: isolate; overflow: hidden; }
+.token-network-row > .token-network-mark {
+    position: absolute;
+    inset-inline-end: 25px;
+    top: 50%;
+    width: 76px;
+    height: 76px;
+    transform: translateY(-50%);
+    opacity: .13;
+    border-radius: 0;
+    pointer-events: none;
+    z-index: -1;
+}
+.token-picker .token-picker-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 36px;
+    margin: 0 0 5px;
+    padding: 6px 8px;
+    background: transparent;
+    color: inherit;
+    border: 1px solid var(--line, #3d4e33);
+    border-radius: 8px;
+}
+.token-picker-group-title { margin: 3px 0 10px; font-size: 13px; font-weight: 650; }
+
+:is(.wallet-token-row, .token-picker-option, .wallet-asset-row, .payment-token-option).wallet-token-stack,
+#payment-modal .payment-token-option.wallet-token-stack {
+    --stack-offset: 6px;
+    width: calc(100% - var(--stack-offset));
+    margin: var(--stack-offset) 0 0 var(--stack-offset);
+    border-color: var(--line, #46573c);
+    background: var(--surface, #172416);
+    box-shadow: -5px -5px 0 color-mix(in srgb, var(--surface, #23311e) 94%, var(--text, #eaece7)),
+                -6px -6px 0 var(--line, #46573c);
+}
+.wallet-token-stack > :is(.asset-identity, .token-picker-label, img, span) {
+    transform: translateX(calc(-1 * var(--stack-offset)));
+}

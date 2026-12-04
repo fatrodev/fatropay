@@ -32,11 +32,12 @@ const openPaymentSchedule = (() => {
     function fillAssets() {
         const initial = new Option('Choose an asset and network', '');
         initial.disabled = true;
-        $('asset').replaceChildren(initial, ...assets.map(asset => new Option(asset.symbol + ' · ' + asset.network_name, asset.id)));
+        $('asset').replaceChildren(initial, ...assets.map(asset => TokenPicker.option(asset)));
     }
     function fillForm(draft, fromAI = false) {
         $('label').value = draft.label || '';
         $('asset').value = assets.some(asset => asset.id === draft.asset_id) ? draft.asset_id : '';
+        TokenPicker.sync($('asset'));
         $('destination').value = draft.destination || '';
         $('amount').value = draft.amount || '';
         feeCap = draft.fee_cap || undefined;

@@ -35,7 +35,7 @@ export function installBitcoinDiagnostics(app,{db,requireSession,settlements,rpc
    result.unspent_outputs=unspent;
   }catch(error){result.checks.push({stage:'transaction',ok:false,message:error.status?error.message:'Unable to verify this Bitcoin transaction with the configured provider.'});return res.json(result);}
   // Use the normal address-indexing/confirmation path; a submitted hash alone
-  // never credits a payment or bypasses the required confirmation depth.
+  // never credits a payment or changes the settlement confirmation requirement.
   try{const updated=await settlements.refresh(p);result.payment_status=updated.payment.status;result.checks.push({stage:'address_verification',ok:true,message:updated.confirmed>=BigInt(p.amount)?'Address verification is working and sufficient confirmed unspent funds are available. Use Settle or the scheduler to process them.':'Address verification is working, but confirmed unspent funds are below the requested amount. Check pending or already-spent outputs.'});}
   catch(error){result.checks.push({stage:'address_verification',ok:false,message:error.status?error.message:'Address verification is unavailable; check the indexer and RPC settings.'});}
   res.json(result);

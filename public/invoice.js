@@ -46,6 +46,7 @@ function render(data) {
     $('document').hidden = false;
     $('preview-notice').hidden = !preview;
     $('actions').hidden = preview;
+    if (!preview) $('pdf').href = '/api' + data.invoice_url + '/pdf';
     const statuses = { paid:'Paid', late_payment:'Paid after checkout expired', confirming:'Payment confirming',
         late_confirming:'Late payment confirming', partial:'Partial payment received', pending:'Awaiting payment',
         expired:'Checkout expired. Contact the merchant before sending funds.' };

@@ -182,17 +182,18 @@ async function selectToken(choice) {
                 <thead><tr><th scope="col">Status</th><th scope="col">Customer experience</th></tr></thead>
                 <tbody>
                     <tr><td><code>pending</code>, <code>partial</code></td><td>Show the remaining amount and payment controls when <code>can_pay</code> is true.</td></tr>
-                    <tr><td><code>confirming</code></td><td>Funds were observed. Show that network confirmations are pending.</td></tr>
-                    <tr><td><code>paid</code></td><td>Display confirmed receipt. Merchant settlement is tracked separately.</td></tr>
+                    <tr><td><code>confirming</code></td><td>Payment verification is still in progress. Keep payment controls hidden when <code>can_pay</code> is false.</td></tr>
+                    <tr><td><code>paid</code></td><td>Show payment confirmed as soon as the full amount is verified on-chain, or redirect to <code>success_url</code>. Resolve relative URLs against the Fatropay origin. Settlement is tracked separately.</td></tr>
                     <tr><td><code>expired</code></td><td>Remove payment instructions and offer a new checkout through your backend.</td></tr>
                     <tr><td><code>late_confirming</code>, <code>late_payment</code></td><td>Show that the funds were observed after expiry and route the order to merchant review.</td></tr>
                 </tbody>
             </table></div>
+            <p>Set a merchant-wide payment confirmation URL under <strong>More → Checkout and webhooks</strong>. API integrations can save it with <code>PUT /api/v1/checkout-settings</code> and a <code>success_url</code> field. Set the field to <code>null</code> to use the Fatropay confirmation page.</p>
         </section>
 
         <section id="webhooks">
             <h2>Verify payment on your backend</h2>
-            <p>Configure a public HTTPS endpoint under <strong>More → Webhooks</strong>. Use the signed <code>payment.confirmed</code> event for fulfillment. Match the payment ID, reference, exact expected amount, asset, and network to your stored order. Review <code>payment.late_confirmed</code> separately. Use <code>settlement.confirmed</code> for reconciliation of funds received in your assigned wallet.</p>
+            <p>Configure a public HTTPS endpoint under <strong>More → Checkout and webhooks</strong>. Use the signed <code>payment.confirmed</code> event for fulfillment. Match the payment ID, reference, exact expected amount, asset, and network to your stored order. Review <code>payment.late_confirmed</code> separately. Use <code>settlement.confirmed</code> for reconciliation of funds received in your assigned wallet.</p>
             <p>Read <code>X-Fatropay-Signature</code> as <code>t=UNIX_SECONDS,v1=HEX_HMAC_SHA256</code>. Compute HMAC-SHA256 over the timestamp, a period, and the exact raw request body using the literal webhook signing secret. Compare signatures in constant time and reject timestamps more than five minutes from server time. Preserve the raw body before any JSON parser.</p>
 <pre><code>import { createHmac, timingSafeEqual } from 'node:crypto';
 

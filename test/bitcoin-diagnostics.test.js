@@ -27,7 +27,7 @@ async function setup(){
 test('RPC-visible Bitcoin transfers do not mark a payment paid while the address indexer is unavailable',async()=>{
  const s=await setup();try{
   const r=await s.call('/api/v1/payments/'+s.p.id+'/bitcoin-check','POST',{txid});assert.equal(r.status,200);assert.equal(r.body.received_btc,'0.1');assert.equal(r.body.confirmations,7);assert.equal(r.body.covers_requested_amount,true);assert.equal(r.body.checks.at(-1).ok,false);assert.match(r.body.checks.at(-1).message,/UTXO add-on/);assert.equal((await s.db.prepare('SELECT status FROM payments WHERE id=?').get(s.p.id)).status,'pending');
-  s.enableIndexer();s.setConfirmations(1);assert.equal((await s.call('/api/v1/payments/'+s.p.id+'/bitcoin-check','POST',{txid})).body.enough_confirmations,false);assert.notEqual((await s.db.prepare('SELECT status FROM payments WHERE id=?').get(s.p.id)).status,'paid');
+  s.enableIndexer();s.setConfirmations(1);assert.equal((await s.call('/api/v1/payments/'+s.p.id+'/bitcoin-check','POST',{txid})).body.enough_confirmations,false);assert.equal((await s.db.prepare('SELECT status FROM payments WHERE id=?').get(s.p.id)).status,'paid');
   s.setConfirmations(7);const verified=await s.call('/api/v1/payments/'+s.p.id+'/bitcoin-check','POST',{txid});assert.equal(verified.body.payment_status,'paid');
  }finally{await s.db.close();}
 });
@@ -41,8 +41,12 @@ test('Bitcoin balances verify output ownership and confirmations against the liv
  const bitcoin=await sdkImport('bitcoinjs-lib'),identity=await utxoDriver({network:'bitcoin'}).identity(),script=Buffer.from(bitcoin.address.toOutputScript(identity.address)).toString('hex');
  let actual={confirmations:1,value:'0.1',scriptPubKey:{hex:script}};
  const driver=utxoDriver({network:'bitcoin',rpc:{url:'https://bitcoin-mainnet.g.alchemy.com/v2/test',get:async()=>[{txid,vout:0,value:'10000000',confirmations:99}],call:async()=>actual}});
- assert.deepEqual(await driver.balances(identity.address),{latest:10000000n,confirmed:0n});
- actual=null;assert.deepEqual(await driver.balances(identity.address),{latest:0n,confirmed:0n});
+ assert.deepEqual(await driver.balances(identity.address),{latest:10000000n,confirmed:0n,available:10000000n});
+ actual={...actual,confirmations:0};
+ assert.deepEqual(await driver.balances(identity.address),{latest:10000000n,confirmed:0n,available:0n});
+ actual={...actual,confirmations:1,coinbase:true};
+ assert.deepEqual(await driver.balances(identity.address),{latest:10000000n,confirmed:0n,available:0n});
+ actual=null;assert.deepEqual(await driver.balances(identity.address),{latest:0n,confirmed:0n,available:0n});
  actual={confirmations:99,value:'0.1',scriptPubKey:{hex:'wrong-address-script'}};await assert.rejects(()=>driver.balances(identity.address),/does not match the live/);
 });
 
@@ -55,7 +59,7 @@ test('stale indexer confirmations cannot hide live confirmed funds from withdraw
   throw Error(method);
  }};
  const driver=utxoDriver({network:'bitcoin',rpc}),owner=await driver.identity(),destination=(await driver.identity()).address;script=Buffer.from(bitcoin.address.toOutputScript(owner.address)).toString('hex');
- assert.deepEqual(await driver.balances(owner.address),{latest:10000000n,confirmed:10000000n});
+ assert.deepEqual(await driver.balances(owner.address),{latest:10000000n,confirmed:10000000n,available:10000000n});
  const details=await driver.confirmationDetails(owner.address);assert.equal(details.confirmed_balance,'0.1');assert.equal(details.outputs[0].confirmations,10);assert.equal(details.outputs[0].indexer_confirmations,0);assert.equal(details.node_height,1000);assert.equal(details.outputs[0].eligible,true);
  const quote=await driver.prepareWithdrawal({wallet:owner,amount:1000000n,destination});assert.ok(quote.networkFee>0n);
 });

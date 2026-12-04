@@ -4,10 +4,10 @@ let payment = null, offset = 0, loading = false;
 const descriptions = {
   pending:['clock','Awaiting payment','Send the exact amount using the network shown below before the timer ends.'],
   partial:['clock','Partial payment received','The amount received is below the requested total. Send only the remaining amount before the deadline.'],
-  confirming:['clock','Payment detected','Your payment is being confirmed on the network. Do not send another payment.'],
-  paid:['check','Payment received','Your payment has been confirmed. You can close this page.'],
+  confirming:['clock','Awaiting payment','Keep this page open while we verify your transfer. Do not send another payment.'],
+  paid:['check','Payment confirmed','Your payment has been confirmed. You can close this page.'],
   expired:['clock','Payment window expired','Do not send a new payment to this address. Contact the merchant for a new payment link if you still need to pay.'],
-  late_confirming:['clock','Late payment detected','Funds were detected after the payment window ended and are awaiting confirmations. Contact the merchant; do not send another payment.'],
+  late_confirming:['clock','Payment window expired','If you already sent funds, contact the merchant. Do not send another payment.'],
   late_payment:['alert','Payment received after expiry','Your transfer is confirmed, but it was detected after the payment deadline. Contact the merchant to resolve this payment.'],
 };
 function state(status) {
@@ -47,7 +47,7 @@ function render(body) {
   $('#received').textContent = body.received_amount === null ? 'Checking…' : FatropayAmount.label(body.received_amount,{symbol:body.currency}) + ' ' + body.currency;
   $('#confirmed').textContent = body.confirmed_received_amount === null ? 'Checking…' : FatropayAmount.label(body.confirmed_received_amount,{symbol:body.currency}) + ' ' + body.currency;
   $('#deadline').textContent = new Date(body.expires_at).toLocaleString();
-  $('#verification').hidden = body.verification_available;
+  $('#verification').hidden = body.verification_available || ['paid','late_payment'].includes(body.status);
   $('#verification').textContent = 'Payment verification is temporarily unavailable. We will keep checking. This page cannot confirm receipt until verification resumes.';
   const qrKey = body.payment_uri || body.address;
   if (body.can_pay && $('#payment-qr').dataset.payload !== qrKey) {
@@ -57,11 +57,12 @@ function render(body) {
     $('#payment-qr').dataset.payload = qrKey;
   }
   state(body.status); countdown();
+  if (body.status === 'paid' && body.success_url) location.replace(body.success_url);
 }
 async function refresh() {
-  if (loading) return; loading = true;
+  if (loading || ['paid','late_payment'].includes(payment?.status)) return; loading = true;
   try {
-    const response = await fetch('/api/checkout/' + encodeURIComponent(token), {credentials:'omit',cache:'no-store'});
+    const response = await fetch('/api/checkout/' + encodeURIComponent(token), {credentials:'same-origin',cache:'no-store'});
     const body = await response.json();
     if (!response.ok) {
       if (response.status === 404) { payment = null; $('#merchant').textContent = 'Payment not found'; $('#instructions').hidden = true; $('#copy-amount').disabled = true; $('#status-title').textContent = 'This link is unavailable'; $('#status-description').textContent = 'Check the payment link with the merchant.'; return; }
@@ -80,5 +81,5 @@ $('#copy-address').onclick = () => { if (payment?.can_pay && Date.now() + offset
 $('#copy-amount').onclick = () => { if (payment?.can_pay && Date.now() + offset < Date.parse(payment.expires_at)) copy(payment.amount_due); };
 $('#open-wallet').onclick = event => { if (!payment?.can_pay || Date.now() + offset >= Date.parse(payment.expires_at)) event.preventDefault(); };
 $('#qr-expand').onclick = () => { if (payment?.can_pay && Date.now() + offset < Date.parse(payment.expires_at)) $('#qr-dialog').showModal(); };
-refresh(); setInterval(countdown,1000); setInterval(() => { if (!document.hidden) refresh(); },10000);
+refresh(); setInterval(countdown,1000); setInterval(() => { if (!document.hidden) refresh(); },3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

@@ -54,11 +54,15 @@ import { applyCheckoutDesign } from './checkout-design.js';
     }
 
     async function request(path, body) {
-        const response = await fetch(path, body ? {
-            method: 'POST', credentials: 'omit', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
-        } : { credentials: 'omit' });
+        const response = await fetch(path, {
+            credentials: 'same-origin',
+            ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {})
+        });
+        if (response.status === 401) throw Error('Sign in to the test tunnel and reopen this checkout.');
+        if (!response.headers.get('Content-Type')?.includes('application/json'))
+            throw Error('Checkout could not be loaded. Refresh the page or try again shortly.');
         const result = await response.json();
-        if (!response.ok) throw Error(result.error || 'Checkout is unavailable');
+        if (!response.ok) throw Error(result.error || 'Checkout is unavailable.');
         return result;
     }
 
@@ -69,12 +73,16 @@ import { applyCheckoutDesign } from './checkout-design.js';
     async function action(button, task) {
         button.disabled = true;
         const confirming = button === $('choose-button');
-        if (confirming) $('asset').disabled = true;
+        if (confirming) {
+            $('asset').disabled = true;
+            button.textContent = 'Preparing payment details…';
+        }
         $('message').textContent = '';
         try { await task(); }
         catch (error) { $('message').textContent = error.message; }
         finally {
             button.disabled = false;
+            if (confirming) button.textContent = 'Show payment address and QR';
             if (confirming && !$('choose').hidden) {
                 $('asset').disabled = Boolean(lockedAsset);
                 showQuote();
@@ -84,9 +92,12 @@ import { applyCheckoutDesign } from './checkout-design.js';
 
     function showQuote() {
         const quote = quotes.find(item => item.id === $('asset').value);
-        $('quote').textContent = preview ? 'Live quotes are shown when the checkout is published.' : quote ? FatropayAmount.label(quote.amount,{symbol:quote.symbol,price:quote.price_usd}) + ' ' + quote.symbol + ' on ' + quote.network_name :
-            quotes.length ? 'Choose the token and network you want to use.' : 'No token quotes are available right now.';
-        $('choose-button').disabled = preview || !quote;
+        $('quote').textContent = quote
+            ? preview
+                ? quote.symbol + ' on ' + quote.network_name + ' selected. Live token amounts appear after publishing.'
+                : FatropayAmount.label(quote.amount,{symbol:quote.symbol,price:quote.price_usd}) + ' ' + quote.symbol + ' on ' + quote.network_name
+            : quotes.length ? 'Choose the token and network you want to use.' : 'No token quotes are available right now.';
+        $('choose-button').disabled = !quote;
     }
 
     async function refreshChoices() {
@@ -109,7 +120,7 @@ import { applyCheckoutDesign } from './checkout-design.js';
         lockedAsset = selectedAsset;
         const placeholder = new Option('Choose a token and network', '');
         placeholder.disabled = true;
-        $('asset').replaceChildren(placeholder, ...quotes.map(quote => new Option(quote.symbol + ' · ' + quote.network_name, quote.id)));
+        $('asset').replaceChildren(placeholder, ...quotes.map(quote => TokenPicker.option(quote)));
         $('asset').value = lockedAsset || (quotes.some(quote => quote.id === selected) ? selected : '');
         $('asset').disabled = Boolean(lockedAsset);
         $('token-availability').hidden = preview || Boolean(lockedAsset) || quotes.length !== 1;
@@ -138,14 +149,26 @@ import { applyCheckoutDesign } from './checkout-design.js';
             const status = {
                 pending: 'Waiting for payment.',
                 partial: 'Partial payment received. Send the remaining amount shown below.',
-                confirming: 'Funds detected. Waiting for network confirmations.',
-                late_confirming: 'Late funds detected. Contact the merchant.',
+                confirming: 'Waiting for payment verification. Do not send another payment.',
+                late_confirming: 'This payment request has expired. If you already sent funds, contact the merchant.',
                 late_payment: 'Payment confirmed after expiry. Contact the merchant.',
                 expired: 'This payment request has expired.'
             };
             $('payment-status').textContent = payment.status === 'paid' ? settings.receipt_text :
+                payment.status === 'late_payment' ? status.late_payment :
                 !payment.verification_available ? 'Network verification is temporarily unavailable.' : status[payment.status] || 'Checking payment…';
-            if (payment.status !== 'paid') poll = setTimeout(() => showPayment(paths), 10000);
+            if (payment.status === 'paid' && payment.success_url) {
+                const successUrl = new URL(payment.success_url, location.origin).href;
+                if (window.parent === window) {
+                    location.replace(successUrl);
+                } else {
+                    $('success-link').href = successUrl;
+                    $('success-link').hidden = false;
+                    if (settings.embed_origin)
+                        window.parent.postMessage({ type: 'fatropay:payment-confirmed', url: successUrl }, settings.embed_origin);
+                }
+            }
+            if (!['paid', 'late_payment'].includes(payment.status)) poll = setTimeout(() => showPayment(paths), 3000);
         } catch (error) {
             $('payment-status').textContent = error.message;
             poll = setTimeout(() => showPayment(paths), 15000);
@@ -170,7 +193,10 @@ import { applyCheckoutDesign } from './checkout-design.js';
         $('message').textContent = '';
         showStage('start');
     };
-    $('asset').onchange = showQuote;
+    $('asset').onchange = () => {
+        showQuote();
+        if (!$('choose-button').disabled) $('choose-button').focus();
+    };
 
     if (preview) {
         document.body.classList.add('checkout-preview');
@@ -187,7 +213,21 @@ import { applyCheckoutDesign } from './checkout-design.js';
                 .map((token, index) => ({ ...token, id: String(index) })) : [];
             renderCheckout(draft);
             $('refresh-tokens').hidden = true;
-            $('choose').onsubmit = event => event.preventDefault();
+            $('choose-button').textContent = 'Preview payment details';
+            $('choose').onsubmit = event => {
+                event.preventDefault();
+                const quote = quotes.find(item => item.id === $('asset').value);
+                if (!quote) return;
+                $('preview-payment-token').textContent = quote.symbol + ' on ' + quote.network_name;
+                $('preview-payment').hidden = false;
+                $('instructions').hidden = true;
+                showStage('payment');
+                $('preview-back').focus();
+            };
+            $('preview-back').onclick = () => {
+                showStage('choose');
+                $('choose-button').focus();
+            };
             $('start').onsubmit = event => {
                 event.preventDefault();
                 const product = selectedProduct();

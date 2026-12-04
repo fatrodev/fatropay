@@ -47,3 +47,9 @@ export function integer(value,label='chain amount'){
  return BigInt(value);
 }
 export function safeNumber(value){if(value<0n||value>BigInt(Number.MAX_SAFE_INTEGER))throw failure(409,'Amount exceeds supported signing range');return Number(value);}
+
+export function checkoutFunds(network, balances) {
+    return network.family === 'utxo'
+        ? balances.checkoutConfirmed ?? balances.available ?? balances.confirmed
+        : balances.latest;
+}

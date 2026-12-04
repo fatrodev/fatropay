@@ -20,43 +20,44 @@ export function solanaDriver({rpc,loadSdk=sdkImport}){
   if(!asset.contract){const [latest,confirmed]=await Promise.all(['confirmed','finalized'].map(commitment=>rpc.call('getBalance',[address,{commitment}])));return {latest:integer(latest.value),confirmed:integer(confirmed.value)};}
   const [latest,confirmed]=await Promise.all(['confirmed','finalized'].map(c=>accounts(address,asset,c)));return {latest:latest.reduce((s,a)=>s+a.value,0n),confirmed:confirmed.reduce((s,a)=>s+a.value,0n)};
  }
- async function prepare({p,asset,b,destination,platformFee,secret,payerSecret}){
+ async function prepare({p,asset,b,destination,platformFee,secret,payerSecret,firstBlock=false}){
+  const commitment=firstBlock?'confirmed':'finalized';
   const {web3,spl}=await sdk(),owner=web3.Keypair.fromSeed(Buffer.from(secret,'hex')),payer=asset.contract?web3.Keypair.fromSeed(Buffer.from(payerSecret,'hex')):owner;
   if(owner.publicKey.toBase58()!==p.address)throw failure(503,'Solana signing key does not match deposit address');
   if(asset.contract&&payer.publicKey.toBase58()!==destination)throw failure(503,'Solana fee payer does not match assigned wallet');
-  const latest=await rpc.call('getLatestBlockhash',[{commitment:'finalized'}]);
+  const latest=await rpc.call('getLatestBlockhash',[{commitment}]);
   const tx=new web3.Transaction({feePayer:payer.publicKey,recentBlockhash:latest.value.blockhash});
   let value=b.confirmed-platformFee,rentReserve=0n;
   if(asset.contract){
    const mint=new web3.PublicKey(asset.contract),destinationKey=new web3.PublicKey(destination),ata=spl.getAssociatedTokenAddressSync(mint,destinationKey);
-   const existing=await rpc.call('getAccountInfo',[ata.toBase58(),{encoding:'base64',commitment:'finalized'}]);
-   if(!existing.value){rentReserve=integer(await rpc.call('getMinimumBalanceForRentExemption',[spl.ACCOUNT_SIZE,{commitment:'finalized'}]));tx.add(spl.createAssociatedTokenAccountIdempotentInstruction(payer.publicKey,ata,destinationKey,mint));}
+   const existing=await rpc.call('getAccountInfo',[ata.toBase58(),{encoding:'base64',commitment}]);
+   if(!existing.value){rentReserve=integer(await rpc.call('getMinimumBalanceForRentExemption',[spl.ACCOUNT_SIZE,{commitment}]));tx.add(spl.createAssociatedTokenAccountIdempotentInstruction(payer.publicKey,ata,destinationKey,mint));}
    else if(existing.value.owner!==TOKEN_PROGRAM)throw failure(503,'Destination token account has the wrong program owner');
    let remaining=value;
-   for(const source of await accounts(p.address,asset,'finalized')){const amount=source.value<remaining?source.value:remaining;if(amount>0n)tx.add(spl.createTransferCheckedInstruction(new web3.PublicKey(source.address),mint,ata,owner.publicKey,amount,asset.decimals));remaining-=amount;if(!remaining)break;}
+   for(const source of await accounts(p.address,asset,commitment)){const amount=source.value<remaining?source.value:remaining;if(amount>0n)tx.add(spl.createTransferCheckedInstruction(new web3.PublicKey(source.address),mint,ata,owner.publicKey,amount,asset.decimals));remaining-=amount;if(!remaining)break;}
    if(remaining>0n)throw failure(409,'SPL token balance changed; retry');
   }else{
-   const minimum=integer(await rpc.call('getMinimumBalanceForRentExemption',[0,{commitment:'finalized'}]));
+   const minimum=integer(await rpc.call('getMinimumBalanceForRentExemption',[0,{commitment}]));
    if(platformFee>0n&&platformFee<minimum)rentReserve=minimum-platformFee;
    value-=rentReserve;if(value<=0n)throw failure(409,'SOL payment cannot cover the rent reserve');
    tx.add(web3.SystemProgram.transfer({fromPubkey:owner.publicKey,toPubkey:new web3.PublicKey(destination),lamports:safeNumber(value)}));
   }
-  const fee=await rpc.call('getFeeForMessage',[Buffer.from(tx.serializeMessage()).toString('base64'),{commitment:'finalized'}]);
+  const fee=await rpc.call('getFeeForMessage',[Buffer.from(tx.serializeMessage()).toString('base64'),{commitment}]);
   if(fee.value===null)throw failure(503,'Solana fee quote is unavailable');const networkFee=integer(fee.value);
   if(networkFee>1000000n||rentReserve>10000000n)throw failure(409,'Solana fee or rent budget exceeded');
   if(asset.contract){
-   const available=integer((await rpc.call('getBalance',[destination,{commitment:'finalized'}])).value);
+   const available=integer((await rpc.call('getBalance',[destination,{commitment}])).value);
    if(available<networkFee+rentReserve)throw failure(409,'Add SOL to the assigned Solana wallet for token fees and account rent');
   }else{
    value-=networkFee;if(value<=0n)throw failure(409,'SOL payment cannot cover fees');
-   const destinationInfo=await rpc.call('getAccountInfo',[destination,{encoding:'base64',commitment:'finalized'}]);
-   const minimum=integer(await rpc.call('getMinimumBalanceForRentExemption',[0,{commitment:'finalized'}]));
+   const destinationInfo=await rpc.call('getAccountInfo',[destination,{encoding:'base64',commitment}]);
+   const minimum=integer(await rpc.call('getMinimumBalanceForRentExemption',[0,{commitment}]));
    if(!destinationInfo.value&&value<minimum)throw failure(409,'SOL recipient amount is below the minimum account rent');
    tx.instructions[0]=web3.SystemProgram.transfer({fromPubkey:owner.publicKey,toPubkey:new web3.PublicKey(destination),lamports:safeNumber(value)});
   }
   tx.sign(...(payer.publicKey.equals(owner.publicKey)?[owner]:[owner,payer]));
   const raw=Buffer.from(tx.serialize()).toString('base64'),hash=encodeBase58(tx.signature);
-  return {value,networkFee,rentReserve,raw,hash,meta:{lastValidBlockHeight:latest.value.lastValidBlockHeight,destination,amount:value.toString()}};
+  return {value,networkFee,rentReserve,raw,hash,meta:{commitment,lastValidBlockHeight:latest.value.lastValidBlockHeight,destination,amount:value.toString()}};
  }
  async function validateWithdrawalDestination(destination){
   const {web3}=await sdk();try{const key=new web3.PublicKey(destination);if(!web3.PublicKey.isOnCurve(key.toBytes())||key.equals(web3.SystemProgram.programId))throw 0;return key.toBase58();}
@@ -106,5 +107,5 @@ export function solanaDriver({rpc,loadSdk=sdkImport}){
   if(result){if(result.err)return meta.withdrawal&&result.confirmationStatus!=='finalized'?'pending':'failed';return result.confirmationStatus==='finalized'?'success':'pending';}
   if(meta.lastValidBlockHeight!==undefined&&(await rpc.call('getBlockHeight',[{commitment:'finalized'}]))>meta.lastValidBlockHeight)return 'expired';return 'unknown';
  }
- return {identity:async()=>solanaIdentity(),ready,balances,prepare,validateWithdrawalDestination,prepareWithdrawal,status,broadcast:raw=>rpc.call('sendTransaction',[raw,{encoding:'base64',skipPreflight:false,preflightCommitment:'finalized',maxRetries:3}])};
+ return {identity:async()=>solanaIdentity(),ready,balances,prepare,validateWithdrawalDestination,prepareWithdrawal,status,broadcast:(raw,meta)=>rpc.call('sendTransaction',[raw,{encoding:'base64',skipPreflight:false,preflightCommitment:meta?.commitment==='confirmed'?'confirmed':'finalized',maxRetries:3}])};
 }

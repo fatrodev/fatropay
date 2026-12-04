@@ -161,12 +161,13 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     const settlements = await settlement({ db, keys, wallets, rpc, assetFor, confirmations, feeBps, bitcoin, services, now, alerts, payoutContract });
     const evmWithdrawals=evmWithdrawalDriver({db,rpc,confirmations});
     const withdrawalAdapters=new Map();
-    const accountFor=async(merchantId,network)=>{
+    const accountFor=async(merchantId,network,source)=>{
             if(networks[network].family==='evm'){
-                const wallet=await wallets.get(merchantId,network);
-                return {...wallet,merchant_id:merchantId,secret:async()=>(await wallets.signer(merchantId,network)).privateKey};
+                const wallet=await wallets.owned(merchantId,network,source);
+                return {...wallet,merchant_id:merchantId,secret:async()=>(await wallets.signer(merchantId,network,wallet.address)).privateKey};
             }
             const wallet=await services[network].accountWallet(merchantId);
+            if(source && source!==wallet.address) throw fail(400,'Choose a wallet address owned by this account on the selected network.');
             return {...wallet,merchant_id:merchantId,secret:async()=>drivers[network]?keys.decrypt(wallet.key_cipher,`chain-account:${merchantId}:${network}`):'bitcoin-core'};
         };
     const withdrawalAdapter=asset=>{
@@ -192,8 +193,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     });
     const safe = async (p) => {
         const asset = assetFor(p);
-        const saved = await db.prepare('SELECT id,payment_id,status,tx_hash,amount,amount_units,fee FROM sweeps WHERE payment_id=?').get(p.id);
-        const settled = saved ? { id: saved.id, payment_id: saved.payment_id, status: saved.status, transaction_hash: saved.tx_hash, amount: saved.amount, amount_units: saved.amount_units, network_fee: saved.fee, destination: await assignedWallet(p.merchant_id, asset.network) } : null;
+        const saved = await db.prepare('SELECT id,payment_id,status,tx_hash,amount,amount_units,fee,raw_tx FROM sweeps WHERE payment_id=?').get(p.id);
+        const settled = saved ? { id: saved.id, payment_id: saved.payment_id, status: saved.status, transaction_hash: saved.tx_hash, amount: saved.amount, amount_units: saved.amount_units, network_fee: saved.fee, destination: assetNetwork(asset).family === 'evm' ? settlements.sweepDestination(saved.raw_tx, asset) : await assignedWallet(p.merchant_id, asset.network) } : null;
         return { settlement: settled, id: p.id, expires_at: p.expires_at, checkout_status: checkoutState(p, now()), checkout_url: '/pay/' + p.checkout_token, merchant_id: p.merchant_id, reference: p.reference, amount: formatUnits(p.amount, asset.decimals),
             checkout_api: paymentCheckoutApi(p.checkout_token), address: p.address, status: p.status, created_at: p.created_at, currency: asset.symbol, asset_id: asset.id, token_contract: asset.contract,
             token_decimals: asset.decimals, logo: asset.logo, chain_id: asset.chain_id, network: asset.network, network_name: asset.network_name, settlement_error: p.settlement_error,
@@ -226,7 +227,10 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     app.get('/api/auth/qie/mobile', (req, res) => res.json(publicWalletConnect || {}));
     const parseJson = express.json({ limit: '16kb' });
     const parseCheckoutDraft = express.json({ limit: '512kb' });
+    const parseSwapAuthorization = express.json({ limit: '96kb' });
     app.use((req, res, next) => {
+        if (req.method === 'POST' && ['/api/v1/qie-swaps/authorize', '/api/v1/wallet-swaps/authorize'].includes(req.path))
+            return parseSwapAuthorization(req, res, next);
         const parser = req.method === 'POST' && ['/api/v1/checkout-builder/draft', '/api/v1/checkout-builder/chats', '/api/v1/invoices'].includes(req.path) ? parseCheckoutDraft : parseJson;
         parser(req, res, next);
     });
@@ -278,8 +282,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     });
     const { requireSession,reauthenticate,requireTransactionPin,authorizeTransaction } = await installAuth(app, db, { secureCookies, pinKey:masterKey, wallets, sendAccountEmail, requireEmailVerification, twoFactor, alerts, now, activeNetworks, primaryNetwork, openRegistration, qieIdResolver, cookieName:testnet ? 'fatropay_' + environment + '_session' : undefined, keyPrefix:testnet ? 'fp_test_' : undefined });
     twoFactor.routes(app, { requireSession, reauthenticate, authorizeTransaction, alerts });
-    installQieSwaps(app, { requireSession, authorizeTransaction, enabled:!testnet, now });
-    installWalletSwaps(app, { requireSession, authorizeTransaction, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now });
+    installQieSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, now });
+    installWalletSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now });
     const changellyFunding = installAssetSwaps(app, { requireSession, requireTransactionPin, enabled:!testnet, assets, chainEnabled, accountFor, masterKey, apiKey:swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, now });
     const auth = async (req, res, next) => {
         if (!req.headers.authorization)
@@ -317,7 +321,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         res.status(201).json({ id, name: req.body.name.trim(), wallet: (await wallets.get(id, primaryNetwork)).address, api_key: apiKey });
     });
     app.get('/api/v1/merchant', auth, async (req, res) => res.json({ id: req.merchant.id, name: req.merchant.name, wallet: (await wallets.get(req.merchant.id, primaryNetwork)).address, wallets: Object.fromEntries(await Promise.all(activeNetworks.map(async (n) => [n.id, await assignedWallet(req.merchant.id, n.id)]))), fee_bps: feeBps }));
-    app.get('/api/v1/assets', auth, (req, res) => res.json({ chain_id: chainId, network: networkLabel, networks: activeNetworks, checkout_duration_minutes: paymentTtlMinutes, data: assets }));
+    app.get('/api/v1/assets', auth, (req, res) => res.json({ chain_id: chainId, network: networkLabel, networks: activeNetworks, checkout_duration_minutes: paymentTtlMinutes, data: assets.map(asset => ({ ...asset, enabled:chainEnabled(asset.network) })) }));
     const getQuotes = async (merchantId) => {
         let prices = {};
         try {
@@ -346,7 +350,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         }
         catch { /* Balances still load during a price outage. */ }
         const wallet = await wallets.get(merchantId, primaryNetwork), data = await Promise.all(assets.filter(matchesAsset).map(async (asset) => {
-            const row = { ...asset, configured:chainEnabled(asset.network), address: await assignedWallet(merchantId, asset.network), explorer: assetNetwork(asset).explorer, balance: null, confirmed_balance: null, confirmations_required:['bitcoin','bitcoincash'].includes(asset.network)?bitcoinConfirmations:assetNetwork(asset).family==='evm'?confirmations:1, price_usd: (prices[asset.id] || prices[asset.symbol])?.usd ?? null,
+            const row = { ...asset, configured:chainEnabled(asset.network), address: await assignedWallet(merchantId, asset.network), explorer: assetNetwork(asset).explorer, balance: null, confirmed_balance: null, available_balance: null, confirmations_required:['bitcoin','bitcoincash'].includes(asset.network)?bitcoinConfirmations:assetNetwork(asset).family==='evm'?confirmations:1, price_usd: (prices[asset.id] || prices[asset.symbol])?.usd ?? null,
                 price_updated_at: (prices[asset.id] || prices[asset.symbol])?.updated_at ?? null, reference_value_usd: null, error: null };
             try {
                 if (assetNetwork(asset).family !== 'evm')
@@ -354,6 +358,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
                 const b = await settlements.balances(row.address, asset);
                 row.balance = formatUnits(b.latest, asset.decimals);
                 row.confirmed_balance = formatUnits(b.confirmed, asset.decimals);
+                row.available_balance = assetNetwork(asset).family === 'evm' ? row.balance : formatUnits(b.available ?? b.confirmed,asset.decimals);
                 if (Number.isFinite(row.price_usd) && row.price_usd > 0) {
                     const value = Number(row.balance) * row.price_usd;
                     row.reference_value_usd = Number.isFinite(value) ? value : null;
@@ -364,6 +369,16 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             catch (error) {
                 row.error = error.status ? error.message : 'Balance unavailable; retry shortly';
             }
+            if (assetNetwork(asset).family === 'evm') {
+                const previous = await wallets.legacy(merchantId, asset.network);
+                if (previous) {
+                    row.legacy_wallet = { address:previous.address, balance:null, available_balance:null };
+                    try {
+                        const amounts = await settlements.balances(previous.address, asset);
+                        row.legacy_wallet.balance = row.legacy_wallet.available_balance = formatUnits(amounts.latest, asset.decimals);
+                    } catch { /* A legacy RPC lookup must not hide the primary wallet. */ }
+                }
+            }
             return row;
         }));
         const complete = data.every(a => a.reference_value_usd !== null);
@@ -372,6 +387,15 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             reference_total_usd: complete ? data.reduce((sum, a) => sum + a.reference_value_usd, 0) : null,
             valuation_complete: complete, assets: data };
     }
+    app.get('/api/v1/wallet/receive-balance/:asset', requireSession, async (req,res) => {
+        const asset = assets.find(item => item.id === req.params.asset && chainEnabled(item.network));
+        if (!asset) throw fail(404,'Receiving asset unavailable');
+        const address = await assignedWallet(req.merchant.id,asset.network);
+        const amounts = await settlements.balances(address,asset);
+        const balance = formatUnits(amounts.latest,asset.decimals), confirmed_balance = formatUnits(amounts.confirmed,asset.decimals);
+        res.set('Cache-Control','no-store').json({balance,confirmed_balance,
+            available_balance:assetNetwork(asset).family === 'evm' ? balance : formatUnits(amounts.available ?? amounts.confirmed,asset.decimals)});
+    });
     app.get('/api/v1/wallet/receive/:network/qr.svg', requireSession, async (req, res) => {
         const network = activeNetworks.find(candidate => candidate.id === req.params.network);
         if (!network) throw fail(404, 'Receiving network not found');
@@ -379,11 +403,11 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
         if (!address) throw fail(404, 'Receiving address unavailable');
         res.type('image/svg+xml').send(paymentQrSvg(address));
     });
-    const walletActivity = walletHistory({ assignedWallet, rpc, bitcoinProvider:bitcoinBackend === 'core' ? bitcoinProvider : null,
+    const walletActivity = walletHistory({ assignedWallet, legacyWallet:async (merchant, network) => (await wallets.legacy(merchant, network))?.address, rpc, bitcoinProvider:bitcoinBackend === 'core' ? bitcoinProvider : null,
         bitcoinIndex:bitcoinAlchemyRpc, bchIndex:bchRpc, solanaRpc, tronRpc:httpRpc(tronUrl,{headers:tronApiKey ? {'TRON-PRO-API-KEY':tronApiKey} : {}}),
         confirmations, bitcoinConfirmations, now });
     installWalletTransactions(app, { db, requireSession, assets, chainEnabled, walletActivity, assignedWallet, withdrawals });
-    installTokenDetails(app, { db, requireSession, assets, priceHistory, priceHistorySource, now, walletActivity });
+    installTokenDetails(app, { db, requireSession, assets, priceHistory, priceHistorySource, walletActivity, assignedWallet, sweepDestination:settlements.sweepDestination });
     app.get('/api/v1/wallet',auth,async(req,res)=>res.json(await walletView(req.merchant.id)));
     app.get('/api/v1/payments', auth, async (req, res) => res.json({ data: await Promise.all((await db.prepare('SELECT * FROM payments WHERE merchant_id=? ORDER BY created_at DESC LIMIT 100').all(req.merchant.id)).map(safe)) }));
     const createPayment = (merchant, body, idem, expiresAt) => db.serialized(`payment:${merchant.id}:${idem}`, () => createPaymentLocked(merchant, body, idem, expiresAt));
@@ -440,7 +464,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     };
     app.post('/api/v1/payments', auth, async (req, res) => { const result = await createPayment(req.merchant, req.body, req.get('Idempotency-Key')); res.status(result.created ? 201 : 200).json(result.payment); });
     const { createSession, readSession } = await installUsdCheckout(app, { db, auth, now, getQuotes, createPayment, safe, paymentTtlMinutes, testnet, testAssetId:testnet ? assets[0].id : null, networkLabel });
-    await installInvoices(app, { db, now, requireSession, createSession, readSession, alerts, testnet, availableAssets: () => assets.filter(asset => chainEnabled(asset.network)) });
+    await installInvoices(app, { db, now, requireSession, createSession, readSession, paymentBalances: p => settlements.balances(p.address, assetFor(p)), alerts, testnet, availableAssets: () => assets.filter(asset => chainEnabled(asset.network)) });
     const schedules = await installTransferSchedules(app, {
         db, requireSession, requireTransactionPin, authorizeTransaction, alerts, withdrawals, now,
         availableAssets: () => assets.filter(asset => chainEnabled(asset.network))
@@ -483,7 +507,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     const walletDeposits = sendAccountEmail && !testnet
         ? walletDepositAlerts({ db, assets, enabled:chainEnabled, walletActivity, alerts, now }) : null;
     installWorkerRoutes(app, { db, settlements, webhooks, cronSecret, autoSweep,withdrawals,treasury,schedules,alerts,walletDeposits });
-    installCheckout(app, { db, assetFor, settlements, confirmations, bitcoinConfirmations, now });
+    installCheckout(app, { db, auth, assetFor, settlements, webhooks, autoSweep, now });
     app.get('/developers/checkout', (req, res) => {
         res.sendFile(new URL('../public/developers/checkout/index.html', import.meta.url).pathname);
     });

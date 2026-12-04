@@ -35,10 +35,11 @@ export function walletDepositAlerts({ db, assets, enabled, walletActivity, alert
         const saved = await db.prepare('SELECT value FROM app_meta WHERE key=?').get(cursorKey);
         const [merchant, network] = saved ? JSON.parse(saved.value) : ['', ''];
         const ids = [...byNetwork.keys()];
+        const evm = ids.filter(id => networks[id].family === 'evm' && !networks[id].testnet);
+        const sharedWallets = evm.map(() => 'SELECT merchant_id, CAST(? AS TEXT) AS network FROM account_wallets').join(' UNION ');
         const rows = await db.prepare(`
             SELECT wallets.merchant_id, wallets.network FROM (
-                SELECT merchant_id, 'ethereum' AS network FROM account_wallets
-                UNION SELECT merchant_id, network FROM network_wallets
+                ${sharedWallets ? sharedWallets + ' UNION ' : ''}SELECT merchant_id, network FROM network_wallets
                 UNION SELECT merchant_id, 'bitcoin' AS network FROM bitcoin_wallets
                 UNION SELECT merchant_id, network FROM chain_wallets
             ) AS wallets
@@ -46,7 +47,7 @@ export function walletDepositAlerts({ db, assets, enabled, walletActivity, alert
               AND (wallets.merchant_id>? OR (wallets.merchant_id=? AND wallets.network>?))
               AND EXISTS(SELECT 1 FROM users WHERE users.merchant_id=wallets.merchant_id)
             ORDER BY wallets.merchant_id,wallets.network LIMIT 8
-        `).all(...ids,merchant,merchant,network);
+        `).all(...evm,...ids,merchant,merchant,network);
         let cursor = ['', ''];
         for (let offset = 0; offset < rows.length; offset += 4) {
             if (offset && Date.now() - started >= budgetMs) break;

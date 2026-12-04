@@ -118,7 +118,7 @@ async function tronTransfers(asset, address, rpc) {
     });
 }
 
-export function walletHistory({ assignedWallet, rpc, bitcoinProvider, bitcoinIndex, bchIndex,
+export function walletHistory({ assignedWallet, legacyWallet, rpc, bitcoinProvider, bitcoinIndex, bchIndex,
     solanaRpc, tronRpc, confirmations, bitcoinConfirmations, now = Date.now, fetcher = fetch }) {
     const cache = new Map();
     return async (asset, merchant) => {
@@ -126,29 +126,36 @@ export function walletHistory({ assignedWallet, rpc, bitcoinProvider, bitcoinInd
         const cached = cache.get(key);
         if (cached && cached.expires > now()) return cached.result;
         if (cache.size >= 250) cache.delete(cache.keys().next().value);
-        const entry = { expires:now() + 30000 };
+        const entry = { expires:now() + ((networks[asset.network].family === 'evm' || asset.network === 'bitcoin') ? 6000 : 30000) };
         entry.result = (async () => {
             const address = await assignedWallet(merchant, asset.network);
             if (!address) return [];
             const family = networks[asset.network].family;
-            let entries;
-            if (['qie','qietestnet'].includes(asset.network)) entries = await qieTransfers(asset,address,fetcher,confirmations,rpc);
-            else if (family === 'evm') entries = await evmTransfers(asset,address,await rpc(asset.network),confirmations);
-            else if (family === 'utxo') entries = await utxoTransfers(address, asset.network === 'bitcoin' ? bitcoinIndex : bchIndex,
-                asset.network === 'bitcoin' ? bitcoinProvider : null, bitcoinConfirmations);
-            else if (family === 'solana') entries = await solanaTransfers(asset,address,solanaRpc);
-            else if (family === 'tron') entries = await tronTransfers(asset,address,tronRpc);
+            const legacyAddress = family === 'evm' && legacyWallet ? await legacyWallet(merchant, asset.network) : null;
+            const addresses = legacyAddress && legacyAddress.toLowerCase() !== address.toLowerCase() ? [address,legacyAddress] : [address];
+            const entries = (await Promise.all(addresses.map(async destination => {
+                let rows;
+                if (['qie','qietestnet'].includes(asset.network)) rows = await qieTransfers(asset,destination,fetcher,confirmations,rpc);
+                else if (family === 'evm') rows = await evmTransfers(asset,destination,await rpc(asset.network),confirmations);
+                else if (family === 'utxo') rows = await utxoTransfers(destination, asset.network === 'bitcoin' ? bitcoinIndex : bchIndex,
+                    asset.network === 'bitcoin' ? bitcoinProvider : null, bitcoinConfirmations);
+                else if (family === 'solana') rows = await solanaTransfers(asset,destination,solanaRpc);
+                else rows = await tronTransfers(asset,destination,tronRpc);
+                return rows.map(row => ({ ...row, destination }));
+            }))).flat();
             const grouped = new Map();
             for (const row of entries) {
                 if (typeof row.hash !== 'string' || !validHash.test(row.hash) || row.value <= 0n || !Number.isFinite(row.time) || row.time <= 0 || row.time > now() + 60000) continue;
                 const hash = family === 'solana' ? row.hash : row.hash.toLowerCase();
-                const previous = grouped.get(hash);
-                grouped.set(hash, { ...row, hash, value:row.value + (previous?.value ?? 0n) });
+                const key = hash + (row.destination === address ? '' : ':' + row.destination);
+                const previous = grouped.get(key);
+                grouped.set(key, { ...row, hash, value:row.value + (previous?.value ?? 0n) });
             }
-            return [...grouped.values()].map(row => ({
-                id:'wallet-' + createHash('sha256').update(row.hash).digest('hex'),
-                transaction_hash:row.hash, amount:row.value.toString(), created_at:new Date(row.time).toISOString(),
-                status:row.confirmations >= row.required ? 'confirmed' : 'confirming'
+            return [...grouped].map(([key,row]) => ({
+                id:'wallet-' + createHash('sha256').update(key).digest('hex'),
+                transaction_hash:row.hash, ...(legacyAddress ? { destination:row.destination } : {}), amount:row.value.toString(), created_at:new Date(row.time).toISOString(),
+                status:row.confirmations >= row.required ? 'confirmed' : 'confirming',
+                ...((family === 'evm' || asset.network === 'bitcoin') && row.confirmations > 0 ? { included:true } : {})
             }));
         })().catch(error => {
             entry.expires = now() + 6000;
@@ -159,18 +166,20 @@ export function walletHistory({ assignedWallet, rpc, bitcoinProvider, bitcoinInd
     };
 }
 
-export async function filterWalletDeposits(db, asset, merchant, deposits) {
+export async function filterWalletDeposits(db, asset, merchant, deposits, { keepIncludedSweeps = false } = {}) {
     if (!deposits.length) return [];
     const hashes = deposits.map(item => item.transaction_hash);
     const marks = hashes.map(() => '?').join(',');
     const txHash = asset.network === 'solana' ? 'tx_hash' : 'lower(tx_hash)';
     const sweepHash = asset.network === 'solana' ? 's.tx_hash' : 'lower(s.tx_hash)';
     const known = await db.prepare(`
-        SELECT ${sweepHash} AS tx_hash FROM sweeps s JOIN payments p ON p.id=s.payment_id
+        SELECT ${sweepHash} AS tx_hash, ${keepIncludedSweeps ? "s.status" : "NULL"} AS sweep_status FROM sweeps s JOIN payments p ON p.id=s.payment_id
             WHERE p.merchant_id=? AND p.network=? AND ${sweepHash} IN (${marks})
-        UNION SELECT ${txHash} FROM withdrawals
+        UNION ALL SELECT ${txHash}, NULL AS sweep_status FROM withdrawals
             WHERE merchant_id=? AND network=? AND ${txHash} IN (${marks})
     `).all(merchant, asset.network, ...hashes, merchant, asset.network, ...hashes);
-    const knownHashes = new Set(known.map(row => row.tx_hash));
+    const included = new Set(deposits.filter(row => row.included || row.status === 'confirmed').map(row => row.transaction_hash));
+    const knownHashes = new Set(known.filter(row => !keepIncludedSweeps || row.sweep_status !== 'broadcast' ||
+        !included.has(row.tx_hash)).map(row => row.tx_hash));
     return deposits.filter(row => !knownHashes.has(row.transaction_hash));
 }

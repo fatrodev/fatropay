@@ -4,11 +4,12 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Transaction, parseEther, formatUnits } from 'ethers';
+import { Transaction, Wallet, parseEther, formatUnits } from 'ethers';
 import { createApp } from '../src/app.js';
 import { bitcoinRpc, btcSats } from '../src/bitcoin.js';
 import { erc20, defaultTokens } from '../src/assets.js';
 import { client } from './helpers/client.js';
+import { vault } from '../src/vault.js';
 const config = { dbPath: ':memory:', masterKey: 'ab'.repeat(32), adminToken: 'admin'.repeat(12), tokens: [defaultTokens[0]], confirmations: 3, bitcoinConfirmations: 3 };
 async function merchant(request, name = 'Store') {
     const result = await request('/api/admin/merchants', config.adminToken, 'POST', { name });
@@ -78,7 +79,7 @@ for (const { network, chainId, symbol, logo } of [
     { network:'bsc', chainId:56, symbol:'BNB', logo:'/tokens/bnb.svg' },
     { network:'qie', chainId:1990, symbol:'QIEV3', logo:'/tokens/qie.png' }
 ]) {
-    test(symbol + ' uses its own chain, account key and fee currency', async () => {
+    test(symbol + ' uses the shared EVM wallet and its own chain and fee currency', async () => {
         const ethereum = evm(1), chain = evm(chainId);
         const { app, db, wallets } = await createApp({
             ...config, provider:ethereum, providers:{ [network]:chain },
@@ -86,8 +87,8 @@ for (const { network, chainId, symbol, logo } of [
         }), request = client(app);
         try {
             const m = await merchant(request), account = (await request('/api/v1/merchant', m.api_key)).body;
-            assert.notEqual(account.wallets.ethereum, account.wallets[network]);
-            assert.notEqual((await wallets.signer(m.id)).privateKey, (await wallets.signer(m.id, network)).privateKey);
+            assert.equal(account.wallets.ethereum, account.wallets[network]);
+            assert.equal((await wallets.signer(m.id)).privateKey, (await wallets.signer(m.id, network)).privateKey);
             const p = (await create(request, m, symbol, '0.1')).body, path = '/api/v1/payments/' + p.id;
             assert.equal(p.network, network);
             assert.equal(p.chain_id, chainId);
@@ -179,8 +180,10 @@ test('BTC gets separate mainnet addresses, uses eight decimals and selects only 
         assert.equal((await request(path, other.api_key)).status, 404);
         const op = (await create(request, other, 'BTC', '0.1')).body;
         node.fund(op.address, 0.1, 10);
-        node.fund(p.body.address, 0.01, 2);
+        node.fund(p.body.address, 0.01, 0);
         assert.equal((await request(path, m.api_key)).body.status, 'confirming');
+        node.utxos.find(u => u.address === p.body.address).confirmations = 1;
+        assert.equal((await request(path, m.api_key)).body.status, 'paid');
         assert.equal((await request(path + '/fees', m.api_key)).status, 409);
         node.utxos.find(u => u.address === p.body.address).confirmations = 3;
         const fees = (await request(path + '/fees', m.api_key)).body;
@@ -321,9 +324,68 @@ test('wallet prices and valuations include native BTC and BNB alongside ETH', as
         assert.equal(funded.assets.find(a => a.symbol === 'BNB').reference_value_usd, 1200);
         assert.equal(funded.assets.find(a => a.symbol === 'BTC').price_usd, 30000);
         assert.equal(funded.assets.find(a => a.symbol === 'BTC').reference_value_usd, 300);
-        assert.equal(new Set(funded.wallets.filter(w => w.address).map(w => w.address)).size, 8);
+        assert.equal(new Set(['ethereum','bsc','polygon','avalanche'].map(id => addresses[id])).size, 1);
+        assert.notEqual(addresses.bitcoin, addresses.ethereum);
     }
     finally {
         await db.close();
     }
+});
+
+
+test('legacy EVM wallets can still send and previously signed sweeps settle to their original address', async () => {
+    const primary = evm(1), bsc = evm(56), old = Wallet.createRandom(), recipient = Wallet.createRandom();
+    bsc.estimateGas = async () => 21000n;
+    bsc.getTransaction = async () => null;
+    const service = await createApp({...config,provider:primary,bscProvider:bsc}), request = client(service.app);
+    try {
+        const registration = await request('/api/auth/register','','POST',
+            {name:'Legacy owner',email:'legacy-evm@example.test',password:'Legacy example password'},
+            {authorization:'','x-fatropay-client':'dashboard','content-type':'application/json'});
+        assert.equal(registration.status,201);
+        const owner = registration.body;
+        const headers = {authorization:'',cookie:registration.headers['set-cookie'][0].split(';')[0]};
+        const keys = vault(config.masterKey);
+        await service.db.prepare('INSERT INTO network_wallets VALUES(?,?,?,?,?)').run(owner.merchant_id,'bsc',old.address,
+            keys.encrypt(old.privateKey,'account:'+owner.merchant_id+':bsc'),new Date().toISOString());
+        assert.equal((await service.wallets.get(owner.merchant_id,'bsc')).address,owner.wallet);
+        const receive = async network => request('/api/v1/wallet/receive/'+network+'/qr.svg','','GET',undefined,headers);
+        const [ethereumQr,bscQr] = await Promise.all([receive('ethereum'),receive('bsc')]);
+        assert.equal(ethereumQr.status,200);
+        assert.equal(bscQr.body,ethereumQr.body);
+
+        bsc.balances.set(old.address,parseEther('2'));
+        const wallet = (await request('/api/v1/wallet','','GET',undefined,headers)).body;
+        const asset = wallet.assets.find(a=>a.id==='bsc:BNB');
+        assert.equal(asset.address,owner.wallet);
+        assert.equal(asset.balance,'0.0');
+        assert.deepEqual(asset.legacy_wallet,{address:old.address,balance:'2.0',available_balance:'2.0'});
+        const quote = await service.withdrawals.quote(owner.merchant_id,'owner',
+            {asset_id:'bsc:BNB',amount:'1',destination:recipient.address,source_address:old.address});
+        assert.equal(quote.source,old.address);
+        await assert.rejects(() => service.withdrawals.quote(owner.merchant_id,'owner',
+            {asset_id:'bsc:BNB',amount:'1',destination:recipient.address,source_address:Wallet.createRandom().address}),{status:400});
+        const withdrawal = await service.withdrawals.submit(owner.merchant_id,'owner',quote.id);
+        assert.equal(Transaction.from(bsc.broadcasts[0]).from,old.address);
+        bsc.receipts.set(withdrawal.transaction_hash,{status:1,blockNumber:98});
+        await service.withdrawals.refresh(owner.merchant_id,withdrawal.id);
+
+        const m = await merchant(request), created = (await create(request,m,'BNB','0.1')).body;
+        const payment = await service.db.prepare('SELECT * FROM payments WHERE id=?').get(created.id);
+        const former = Wallet.createRandom();
+        await service.db.prepare('INSERT INTO network_wallets VALUES(?,?,?,?,?)').run(m.id,'bsc',former.address,
+            keys.encrypt(former.privateKey,'account:'+m.id+':bsc'),new Date().toISOString());
+        const from = new Wallet(keys.decrypt(payment.key_cipher,m.id+':'+payment.id));
+        const value = parseEther('0.09');
+        const signed = Transaction.from(await from.signTransaction({to:former.address,value,nonce:0,gasLimit:21000n,gasPrice:1000000000n,chainId:56,type:0}));
+        await service.db.prepare('INSERT INTO sweeps(id,payment_id,raw_tx,tx_hash,status,amount,fee,created_at,amount_units) VALUES(?,?,?,?,?,?,?,?,?)')
+            .run('historical',payment.id,signed.serialized,signed.hash,'broadcast','0.09','0.000021',new Date().toISOString(),value.toString());
+        await service.db.prepare("UPDATE payments SET status='sweeping' WHERE id=?").run(payment.id);
+        bsc.receipts.set(signed.hash,{status:1,blockNumber:98});
+        const sweep = await service.settlements.sweep(payment);
+        assert.equal(sweep.body.status,'confirmed');
+        assert.equal(sweep.body.destination,former.address);
+        assert.equal((await request('/api/v1/payments',m.api_key)).body.data[0].settlement.destination,former.address);
+        assert.equal(bsc.broadcasts.length,1);
+    } finally { await service.db.close(); }
 });

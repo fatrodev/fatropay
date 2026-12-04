@@ -70,10 +70,11 @@ function renderAdminWallet() {
     const oldNetwork = receive.value, oldAsset = withdraw.value;
     receive.replaceChildren(); withdraw.replaceChildren();
     for (const network of adminWallet.wallets) {
-        const option = node('option',network.name); option.value = network.id; receive.append(option);
+        const native = assets.find(asset => asset.network === network.id && !asset.contract);
+        receive.append(native ? TokenPicker.option({...native,id:network.id}, native.symbol+' · '+network.name) : new Option(network.name, network.id));
     }
     for (const asset of assets) {
-        const option = node('option',asset.symbol+' · '+asset.network_name); option.value = asset.id;
+        const option = TokenPicker.option(asset);
         option.disabled = !asset.address; withdraw.append(option);
     }
     if (adminWallet.wallets.some(n=>n.id===oldNetwork)) receive.value = oldNetwork;

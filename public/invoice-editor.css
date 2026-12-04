@@ -22,3 +22,44 @@
     .invoice-editor-row {grid-template-columns:repeat(2,minmax(0,1fr))}
     .invoice-editor-row label:first-child {grid-column:1/-1}
 }
+
+#invoices-modal .invoice-delete { color: #ffc1b5; }
+.payment-token-options {
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+.payment-token-options legend { padding: 0 5px; font-size: 13px; font-weight: 650; }
+#payment-modal .payment-token-option {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 36px;
+    margin: 0;
+}
+#payment-modal .payment-token-option input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--lime);
+}
+.payment-token-option img { flex: none; border-radius: 50%; }
+#payment-token-list { max-height: 210px; overflow-y: auto; margin-top: 6px; }
+
+.payment-token-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+#payment-modal .payment-token-modes [aria-pressed="true"] { border-color: var(--lime); color: var(--lime); }
+#payment-tokens-status:empty { display: none; }
+
+#payment-modal button.payment-token-option {
+    width: 100%;
+    padding: 7px 8px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #172416;
+    color: var(--text);
+    text-align: left;
+}
+#payment-modal button.payment-token-option span { flex: 1; }
+#payment-token-back { margin: 8px 0 2px; }

@@ -17,7 +17,7 @@ export function installWalletTransactions(app, { db, requireSession, assets, cha
             return rows.map(row => ({
                 ...row, id:asset.id + ':' + row.id, direction:'incoming', asset_id:asset.id,
                 amount:formatUnits(row.amount, asset.decimals), currency:asset.symbol, network_name:networks[asset.network].name,
-                destination:address, transaction_url:explorer + row.transaction_hash
+                destination:row.destination || address, transaction_url:explorer + row.transaction_hash
             }));
         };
         const [sent, payments, deposits] = await Promise.all([

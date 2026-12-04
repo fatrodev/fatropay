@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fatropay</title><link rel="stylesheet" href="/style.css?v=qie-credentials"><link rel="stylesheet" href="/icons.css"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101510"><meta name="apple-mobile-web-app-title" content="Fatropay"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/qie-connect.css?v=qie-mobile-recovery"><link rel="stylesheet" href="/checkout-builder.css?v=chat-avatars"><link rel="stylesheet" href="/support-chat.css"><link rel="stylesheet" href="/transfer-schedules.css"><link rel="stylesheet" href="/invoice-editor.css"><link rel="stylesheet" href="/wallet-token.css?v=receipt-copy"><link rel="stylesheet" href="/credential-dialog.css?v=centered-fields"><link rel="stylesheet" href="/swap.css?v=balances"></head>
-<body class="merchant-dashboard"><main class="wallet-shell premium-wallet">
+<html lang="en" class="merchant-dashboard-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fatropay</title><link rel="stylesheet" href="/style.css?v=qie-credentials"><link rel="stylesheet" href="/icons.css"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101510"><meta name="apple-mobile-web-app-title" content="Fatropay"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/qie-connect.css?v=qie-mobile-recovery"><link rel="stylesheet" href="/checkout-builder.css?v=chat-avatars"><link rel="stylesheet" href="/support-chat.css"><link rel="stylesheet" href="/transfer-schedules.css"><link rel="stylesheet" href="/invoice-editor.css?v=grouped-tokens"><link rel="stylesheet" href="/wallet-token.css?v=account-profile-card"><link rel="stylesheet" href="/credential-dialog.css?v=centered-fields"><link rel="stylesheet" href="/swap.css?v=balances"><link rel="stylesheet" href="/wallet-send.css?v=shared-evm-wallet"><link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head>
+<body class="merchant-dashboard"><p id="wallet-pull-status" class="sr-only" role="status"></p><main class="wallet-shell premium-wallet">
 <header class="wallet-header"><a class="logo" href="/">◈ fatropay</a><div class="header-actions"><span class="badge" id="wallet-environment" hidden></span><button id="logout" class="icon-button" type="button">Sign out</button></div></header>
-<section class="wallet-home" aria-labelledby="wallet-title"><div class="greeting"><div class="wallet-identity"><button id="account-settings" class="icon-button account-settings-button" type="button" data-open-modal="account-settings-modal" aria-haspopup="dialog" aria-label="Account settings" title="Account settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg?v=qie-mobile#settings"></use></svg></button><div><h1 id="wallet-title">Fatropay</h1></div></div><button id="refresh" class="icon-button refresh-button" aria-label="Refresh balances" type="button"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#refresh"></use></svg></button></div>
+<div class="wallet-pull-anchor"><div id="wallet-pull-indicator" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 40 40" focusable="false"><g class="wallet-pull-logo-outline" fill="currentColor"><path d="M20 2.6 37.4 20 34.6 20 20 5.4Z"/><path d="M37.4 20 20 37.4 20 34.6 34.6 20Z"/><path d="M20 37.4 2.6 20 5.4 20 20 34.6Z"/><path d="M2.6 20 20 2.6 20 5.4 5.4 20Z"/></g><path class="wallet-pull-logo-center" d="M20 11.5 28.5 20 20 28.5 11.5 20Z" fill="currentColor"/></svg></div></div>
+<div class="wallet-pull-content"><section class="wallet-home" aria-labelledby="wallet-title"><div class="greeting"><div class="wallet-identity"><button id="account-settings" class="icon-button account-settings-button" type="button" data-open-modal="account-settings-modal" aria-haspopup="dialog" aria-label="Account settings" title="Account settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg?v=qie-mobile#settings"></use></svg></button><div><h1 id="wallet-title">Fatropay</h1></div></div></div>
 <article class="balance-card"><div class="balance-label"><span>Total balance</span><button type="button" id="balance-visibility" class="balance-visibility" aria-label="Hide balances" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#eye"></use></svg></button></div><strong id="portfolio">—</strong><span class="balance-currency">Estimated value in USD</span><p id="wallet-status" role="status">Loading your balances…</p></article>
 <div class="wallet-actions" role="group" aria-label="Wallet actions">
-    <button type="button" data-open-modal="withdraw-modal"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#arrow-up-right"></use></svg></span>Withdraw</button>
+    <button type="button" data-open-modal="withdraw-modal"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#arrow-up-right"></use></svg></span>Send</button>
     <button type="button" class="wallet-action-payment" data-open-modal="payment-modal"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#plus"></use></svg></span>Create payment</button>
     <button type="button" data-open-modal="receive-modal"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg#arrow-down-left"></use></svg></span>Receive</button>
     <button type="button" data-open-modal="swap-modal" aria-haspopup="dialog"><span aria-hidden="true"><svg class="ui-icon"><use href="/icons.svg?v=qie-mobile#swap"></use></svg></span>Swap</button>
@@ -52,22 +53,43 @@
         <button type="button" id="token-history-more" class="secondary" hidden>Load more</button>
     </div>
 </section>
-<footer><span>◈ fatropay</span><span>Your assets. Your flow.</span></footer></main>
+<footer><span>◈ fatropay</span><span>Your assets. Your flow.</span></footer></div></main>
 <!-- Wallet dialogs -->
 <dialog id="account-settings-modal" class="wallet-modal" aria-labelledby="account-settings-title">
     <div class="modal-heading"><h2 id="account-settings-title">Account settings</h2><button type="button" class="close-modal" data-close-modal aria-label="Close account settings"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></div>
-    <form id="account-profile-form" class="withdrawal-form">
-        <div><label for="account-profile-name">Business name</label><input id="account-profile-name" name="name" type="text" maxlength="100" autocomplete="organization" required></div>
-        <div><label for="account-profile-username">Username</label><input id="account-profile-username" name="username" maxlength="30" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username"></div><div><label for="account-profile-email">Account email</label><input id="account-profile-email" type="email" readonly></div>
-        <button id="account-profile-save" type="submit" disabled>Save changes</button>
-    </form>
-    <p id="account-profile-status" role="status" aria-live="polite"></p>
-    <button id="account-qie-settings" type="button" class="secondary account-qie-button" data-open-modal="account-qie-modal" aria-haspopup="dialog" hidden>
-        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#wallet"></use></svg>
-        <span id="account-qie-button-label">Link QIE ID</span>
-        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg>
-    </button>
-    <button type="button" class="secondary" data-open-modal="security-modal">Security settings</button>
+    <section class="account-profile-card" aria-labelledby="account-profile-title">
+        <div class="account-profile-heading">
+            <span class="account-settings-icon"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#person"></use></svg></span>
+            <h3 id="account-profile-title">Profile</h3>
+            <button id="account-profile-edit" type="button" class="secondary" aria-controls="account-profile-form" hidden>Edit</button>
+        </div>
+        <dl id="account-profile-details" class="account-profile-details" hidden>
+            <div><dt>Business name</dt><dd id="account-profile-display-name"></dd></div>
+            <div><dt>Username</dt><dd id="account-profile-display-username"></dd></div>
+            <div><dt>Account email</dt><dd id="account-profile-display-email"></dd></div>
+        </dl>
+        <form id="account-profile-form" hidden>
+            <div><label for="account-profile-name">Business name</label><input id="account-profile-name" name="name" type="text" maxlength="100" autocomplete="organization" required></div>
+            <div><label for="account-profile-username">Username</label><input id="account-profile-username" name="username" maxlength="30" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username"></div>
+            <div class="account-profile-actions">
+                <button id="account-profile-cancel" type="button" class="secondary">Cancel</button>
+                <button id="account-profile-save" type="submit">Save changes</button>
+            </div>
+        </form>
+        <p id="account-profile-status" role="status"></p>
+    </section>
+    <div class="account-settings-links">
+        <button id="account-qie-settings" type="button" class="secondary account-qie-button" data-open-modal="account-qie-modal" aria-haspopup="dialog" hidden>
+            <span class="account-settings-icon"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#wallet"></use></svg></span>
+            <span id="account-qie-button-label">Link QIE ID</span>
+            <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg>
+        </button>
+        <button type="button" class="secondary" data-open-modal="security-modal" aria-haspopup="dialog">
+            <span class="account-settings-icon"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg></span>
+            <span>Security settings</span>
+            <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg>
+        </button>
+    </div>
 </dialog>
 <dialog id="account-qie-modal" class="wallet-modal" aria-labelledby="account-qie-title">
     <div class="modal-heading">
@@ -80,7 +102,7 @@
     <button type="button" id="account-qie-disconnect" class="secondary" hidden>Disconnect QIE ID</button>
     <p id="account-qie-status" role="status" aria-live="polite"></p>
 </dialog>
-<button type="button" id="merchant-chat-launcher" class="merchant-chat-launcher" data-open-modal="merchant-chat" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg><span>AI</span></button>
+<button type="button" id="merchant-chat-launcher" class="merchant-chat-launcher" data-open-modal="merchant-chat" aria-haspopup="dialog"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#chat"></use></svg><span>Chat AI</span></button>
 <dialog id="swap-modal" class="wallet-modal" aria-labelledby="swap-modal-title">
     <div class="modal-heading"><h2 id="swap-modal-title">Swap tokens</h2><button type="button" class="close-modal" data-close-modal aria-label="Close swap"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button></div>
     <div class="swap-layout">
@@ -89,7 +111,7 @@
                 <div class="swap-panel-heading"><label for="asset-swap-amount">You pay</label><span id="asset-swap-from-balance"></span></div>
                 <div class="swap-asset-row">
                     <input id="asset-swap-amount" inputmode="decimal" autocomplete="off" maxlength="100" placeholder="0.00" required>
-                    <select id="asset-swap-from" aria-label="Asset you pay" required></select>
+                    <select data-token-picker data-token-picker-popup id="asset-swap-from" aria-label="Asset you pay" required></select>
                 </div>
                 <button id="asset-swap-max" type="button" class="swap-max secondary">Max</button>
             </div>
@@ -98,7 +120,7 @@
                 <div class="swap-panel-heading"><label for="asset-swap-to">You receive</label><span id="asset-swap-to-balance"></span></div>
                 <div class="swap-asset-row">
                     <output id="asset-swap-estimate" aria-live="polite">—</output>
-                    <select id="asset-swap-to" required></select>
+                    <select data-token-picker data-token-picker-popup id="asset-swap-to" required></select>
                 </div>
             </div>
             <button id="asset-swap-quote" class="secondary" type="submit">Get quote</button>
@@ -121,34 +143,139 @@
         <div class="receipt-summary">
             <span id="receipt-icon" aria-hidden="true"></span>
             <strong id="receipt-amount"></strong>
-            <p id="receipt-status"></p>
+            <p id="receipt-status" role="status"></p>
         </div>
         <dl id="receipt-details" class="token-details"></dl>
         <a id="receipt-explorer" class="receipt-explorer" target="_blank" rel="noopener noreferrer" hidden>View on blockchain explorer <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a>
     </div>
 </dialog>
-<dialog id="receive-modal" class="wallet-modal" aria-labelledby="receive-modal-title"><div class="modal-heading"><h2 id="receive-modal-title">Receive crypto</h2><button class="close-modal" type="button" data-close-modal aria-label="Close receive crypto"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">Select an asset and network to get your receiving address.</p><label for="wallet-network" class="sr-only">Receiving asset and network</label><select id="wallet-network" aria-label="Receiving asset and network"></select><p class="muted">Send only the selected asset on the selected network.</p><figure id="receive-qr-panel" class="receive-qr-panel" hidden>
-    <img id="receive-qr" width="164" height="164" alt="">
-    <figcaption id="receive-qr-label"></figcaption>
-</figure><code id="wallet-address">Loading…</code><div class="wallet-buttons"><button id="copy-address" class="secondary" disabled>Copy address</button><a id="wallet-explorer" target="_blank" rel="noopener noreferrer" hidden>View on explorer <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-up-right"></use></svg></a></div><p id="receive-message" data-operation-message role="status" aria-live="polite"></p><p id="gas-note" class="muted gas-note">Use each network’s native coin to pay settlement gas.</p></dialog><dialog id="payment-modal" class="wallet-modal" aria-labelledby="payment-modal-title"><div class="modal-heading"><h2 id="payment-modal-title">Create a payment</h2><button class="close-modal" type="button" data-close-modal aria-label="Close create a payment"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">Enter a USD amount and reference to create a payment link. Your customer chooses a token and network.</p><p id="payment-window" class="muted"></p><form id="create"><label class="sr-only" for="reference">Order reference</label><input id="reference" name="reference" placeholder="Order reference" maxlength="200" required><label class="sr-only" for="amount">Amount in USD</label><input id="amount" name="usd_amount" placeholder="Amount in USD (e.g. 25.00)" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required><button id="create-button">Create payment <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#plus"></use></svg></button></form>
-<p id="payment-message" data-operation-message role="status" aria-live="polite"></p><div id="payment-result" role="status" aria-live="polite"></div></dialog><dialog id="withdraw-modal" class="wallet-modal" aria-labelledby="withdraw-modal-title"><div class="modal-heading"><h2 id="withdraw-modal-title">Withdraw crypto</h2><button class="close-modal" type="button" data-close-modal aria-label="Close withdraw crypto"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">Send a confirmed balance from your assigned wallet to an external address on the same network. The recipient gets the exact amount below; network fees are paid separately.</p>
-<p id="withdrawal-swap-order" class="payment-detail" hidden></p>
-<form id="withdrawal-form" class="withdrawal-form">
-<div><label for="withdrawal-asset">Token and network</label><select id="withdrawal-asset" required></select></div>
-<div><label for="withdrawal-destination">Recipient address</label><input id="withdrawal-destination" placeholder="External wallet address" autocomplete="off" spellcheck="false" maxlength="200" required></div>
-<div><label for="withdrawal-unit">Enter amount in</label><select id="withdrawal-unit"><option value="token">Token</option><option value="usd">USD</option></select></div>
-<div><label for="withdrawal-amount" id="withdrawal-amount-label">Amount the recipient receives</label><div class="withdrawal-amount-row"><input id="withdrawal-amount" placeholder="0.00" inputmode="decimal" autocomplete="off" maxlength="100" required><button id="withdrawal-send-all" type="button">Max</button></div><small id="withdrawal-value">Max uses your confirmed spendable balance after network fees.</small></div>
-<div class="withdrawal-balance-panel"><p id="withdrawal-balance" class="muted" role="status"></p><button type="button" id="bitcoin-wallet-check" class="text-button" hidden>Check Bitcoin confirmations <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></button></div>
-<button id="withdrawal-review" type="submit">Review withdrawal <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></button>
-</form>
-<div id="withdrawal-quote" class="payment-detail" hidden>
-<h3>Review your withdrawal</h3><dl id="withdrawal-summary"></dl>
-<p class="muted fine">Check the full address and network. A submitted crypto transfer cannot be cancelled. A quote does not reserve funds.</p>
-<form id="withdrawal-confirm-form" class="withdrawal-confirm-form"><button id="withdrawal-confirm" type="submit">Authorize withdrawal</button><button id="withdrawal-cancel" class="secondary" type="button">Cancel review</button></form>
-</div>
-<p id="withdrawal-message" role="status" aria-live="polite"></p>
-<button type="button" class="text-button" id="view-transfers">View transactions <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></button></dialog><dialog id="tools-modal" class="wallet-modal" aria-labelledby="tools-modal-title"><div class="modal-heading"><h2 id="tools-modal-title">Wallet tools</h2><button class="close-modal" type="button" data-close-modal aria-label="Close wallet tools"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><div class="tools-list"><button type="button" data-open-modal="webhooks-modal"><span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#webhook"></use></svg></span><div>Webhooks<small>Payment updates for your backend</small></div><b><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></b></button><button type="button" data-open-modal="developers-modal"><span><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg></span><div>Developer settings<small>Manage your integration key</small></div><b><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></b></button></div></dialog><dialog id="webhooks-modal" class="wallet-modal" aria-labelledby="webhooks-modal-title"><div class="modal-heading"><h2 id="webhooks-modal-title">Webhooks</h2><button class="close-modal" type="button" data-close-modal aria-label="Close webhooks"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><section id="webhooks"><div class="section-head"><div><p class="eyebrow">SERVER NOTIFICATIONS</p><h2>Webhooks</h2></div><button id="webhook-refresh" class="secondary">Refresh delivery log</button></div><p class="muted">Receive signed payment and settlement updates at your backend. Use payment.confirmed to fulfill an order; late payments have their own event.</p><form id="webhook-form"><label class="sr-only" for="webhook-url">Webhook endpoint</label><input id="webhook-url" name="url" type="url" placeholder="https://your-store.com/webhooks/fatropay" maxlength="2048" required><label class="webhook-toggle"><input id="webhook-enabled" type="checkbox" checked> Enabled</label><button id="webhook-save" type="submit">Save endpoint</button></form><p id="webhook-message" role="status" aria-live="polite"></p><div class="wallet-buttons"><button id="webhook-test" class="secondary" type="button">Send test event</button><button id="webhook-rotate" class="secondary" type="button">Rotate signing secret</button></div><div id="webhook-secret-panel" hidden><p class="muted">Save this signing secret on your backend. It is shown once.</p><pre id="webhook-secret"></pre></div><p class="muted fine">Endpoints must use public HTTPS on port 443. Verify signatures using the raw request body. Failed deliveries retry automatically up to eight times.</p><div class="table-wrap"><table><thead><tr><th>Event</th><th>Delivery</th><th>Attempts / Result</th><th>Action</th></tr></thead><tbody id="webhook-deliveries"><tr><td colspan="4">Loading webhook deliveries…</td></tr></tbody></table></div><div id="webhook-attempts" class="payment-detail" hidden></div></section>
-</dialog><dialog id="developers-modal" class="wallet-modal" aria-labelledby="developers-modal-title"><div class="modal-heading"><h2 id="developers-modal-title">Developer settings</h2><button class="close-modal" type="button" data-close-modal aria-label="Close developer settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><section id="integration"><p data-operation-message role="status" aria-live="polite"></p><div class="key-panel"><h2>Your integration key</h2><p class="muted">Generate a key for your server. This replaces the current key and is shown once.</p><button id="generate-key" class="secondary">Generate API key</button><pre id="api-key" hidden></pre></div><h2>Custom checkout API</h2><p class="muted">Create a payment from your backend, render checkout on your site, and verify payment with signed webhooks.</p><a class="wallet-docs-link" href="/developers/checkout">Read the API documentation <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a></section>
+<dialog id="receive-modal" class="wallet-modal" aria-labelledby="receive-modal-title">
+  <header class="modal-heading receive-heading">
+    <button id="receive-back" class="close-modal" type="button" aria-label="Back" hidden><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-left"></use></svg></button>
+    <h2 id="receive-modal-title" tabindex="-1">Receive crypto</h2>
+    <button class="close-modal" type="button" data-close-modal aria-label="Close receive crypto"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button>
+  </header>
+  <section id="receive-asset-view">
+    <input id="receive-search" type="search" aria-label="Search tokens or networks" placeholder="Search tokens or networks">
+    <ul id="receive-assets" class="wallet-asset-list" aria-label="Tokens and networks"></ul>
+    <p id="receive-assets-status" class="muted wallet-asset-status" role="status">Loading tokens…</p>
+  </section>
+  <section id="receive-address-view" hidden>
+    <figure id="receive-qr-panel" class="receive-qr-panel" hidden>
+      <img id="receive-qr" width="164" height="164" alt="">
+      <figcaption id="receive-qr-label"></figcaption>
+    </figure>
+    <p id="receive-network-note" class="muted"></p>
+    <code id="wallet-address"></code>
+    <p id="receive-balance" class="muted" role="status" hidden></p>
+    <div class="wallet-buttons">
+      <button id="copy-address" class="secondary" disabled>Copy address</button>
+      <a id="wallet-explorer" target="_blank" rel="noopener noreferrer" hidden>View on explorer <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a>
+    </div>
+    <p id="gas-note" class="muted gas-note"></p>
+  </section>
+  <p id="receive-message" data-operation-message role="status" aria-live="polite"></p>
+</dialog><dialog id="payment-modal" class="wallet-modal" aria-labelledby="payment-modal-title"><div class="modal-heading"><h2 id="payment-modal-title">Create a payment</h2><button class="close-modal" type="button" data-close-modal aria-label="Close create a payment"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">Enter a USD amount and reference to create a payment link. Your customer chooses a token and network.</p><p id="payment-window" class="muted"></p><form id="create"><label class="sr-only" for="reference">Order reference</label><input id="reference" name="reference" placeholder="Order reference" maxlength="200" required><label class="sr-only" for="amount">Amount in USD</label><input id="amount" name="usd_amount" placeholder="Amount in USD (e.g. 25.00)" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required><fieldset class="payment-token-options"><legend>Accepted tokens</legend>
+    <div class="payment-token-modes">
+      <button id="payment-allow-all" class="secondary" type="button" aria-pressed="true">Allow all</button>
+      <button id="payment-choose-tokens" class="secondary" type="button" aria-pressed="false" aria-controls="payment-token-panel">Choose tokens</button>
+    </div>
+    <div id="payment-token-panel" hidden>
+      <p id="payment-tokens-status" class="muted" role="status">Loading supported tokens…</p>
+      <button id="payment-token-back" type="button" class="secondary" hidden><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-left"></use></svg> All tokens</button>
+      <div id="payment-token-list"></div>
+    </div>
+</fieldset><button id="create-button">Create payment <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#plus"></use></svg></button></form>
+<p id="payment-message" data-operation-message role="status" aria-live="polite"></p><div id="payment-result" role="status" aria-live="polite"></div></dialog><dialog id="withdraw-modal" class="wallet-modal" aria-labelledby="withdraw-modal-title">
+  <div class="modal-heading">
+    <button id="withdrawal-back" class="close-modal" type="button" aria-label="Back" hidden><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-left"></use></svg></button>
+    <h2 id="withdraw-modal-title" tabindex="-1">Send crypto</h2>
+    <button class="close-modal" type="button" data-close-modal aria-label="Close send crypto"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button>
+  </div>
+  <section id="send-asset-view">
+    <input id="send-search" type="search" aria-label="Search tokens or networks" placeholder="Search tokens or networks">
+    <ul id="send-assets" class="wallet-asset-list" aria-label="Tokens and networks"></ul>
+    <p id="send-assets-status" class="muted wallet-asset-status" role="status">Loading tokens…</p>
+  </section>
+  <p id="withdrawal-swap-order" class="payment-detail" hidden></p>
+  <form id="withdrawal-form" class="withdrawal-form send-form" hidden>
+    <div class="send-card">
+      <input id="withdrawal-asset" type="hidden">
+      <button id="send-change-asset" class="send-selected-asset" type="button" aria-label="Choose a different token and network" aria-controls="send-asset-view">
+        <img id="send-token-logo" width="32" height="32" alt="" hidden>
+        <span><strong id="send-token-symbol"></strong><small id="send-token-network"></small></span>
+        <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#chevron-down"></use></svg>
+      </button>
+      <div class="send-balance">
+        <p id="withdrawal-balance" role="status"></p>
+        <button type="button" id="bitcoin-wallet-check" class="text-button" hidden>Bitcoin wallet status</button>
+      </div>
+      <div id="send-source-options" hidden>
+        <label for="send-source">Send from</label>
+        <select id="send-source">
+          <option value="main">Main wallet</option>
+          <option value="legacy">Previous network wallet</option>
+        </select>
+        <p id="send-source-address" class="send-hint"></p>
+      </div>
+    </div>
+    <div class="send-card">
+      <label for="withdrawal-destination">Recipient address</label>
+      <div class="send-field-row">
+        <input id="withdrawal-destination" placeholder="Enter wallet address" autocomplete="off" spellcheck="false" maxlength="200" aria-describedby="withdrawal-network-note withdrawal-address-status" required>
+        <button id="withdrawal-paste" class="send-address-action" type="button" aria-label="Paste address" title="Paste address"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg?v=send-qr#clipboard"></use></svg></button>
+        <button id="withdrawal-scan" class="send-address-action" type="button" aria-label="Scan QR code" title="Scan QR code" aria-haspopup="dialog" aria-expanded="false" aria-controls="withdrawal-scanner"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg?v=send-qr#qr-scan"></use></svg></button>
+      </div>
+      <p id="withdrawal-network-note" class="send-hint"></p>
+      <p id="withdrawal-address-status" class="send-hint" role="status"></p>
+
+    </div>
+    <div class="send-card">
+      <div class="send-amount-heading">
+        <label for="withdrawal-amount" id="withdrawal-amount-label">Amount</label>
+        <button id="withdrawal-send-all" type="button">Max</button>
+      </div>
+      <div class="send-field-row send-amount">
+        <input id="withdrawal-amount" placeholder="0.00" inputmode="decimal" autocomplete="off" maxlength="100" required>
+        <button id="withdrawal-unit" type="button" value="token" aria-label="Switch amount to USD">
+          <span id="withdrawal-unit-symbol">Token</span>
+          <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#swap"></use></svg>
+        </button>
+      </div>
+      <p id="withdrawal-value" class="send-hint"></p>
+    </div>
+    <button id="withdrawal-review" class="send-primary" type="submit">Review transfer <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+  </form>
+  <section id="withdrawal-quote" hidden>
+    <div class="send-review-amount">
+      <span>Recipient receives</span>
+      <strong id="withdrawal-review-amount"></strong>
+    </div>
+    <dl id="withdrawal-summary" class="send-summary"></dl>
+    <p class="send-hint">Check the recipient address and network. Crypto transfers are irreversible.</p>
+    <form id="withdrawal-confirm-form" class="withdrawal-confirm-form">
+      <button id="withdrawal-cancel" class="secondary" type="button"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-left"></use></svg> Back</button>
+      <button id="withdrawal-confirm" class="send-primary" type="submit">Send with PIN <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#shield"></use></svg></button>
+    </form>
+  </section>
+  <p id="withdrawal-message" role="status" aria-live="polite"></p>
+  <button type="button" class="text-button" id="view-transfers">View transactions <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-right"></use></svg></button>
+</dialog><dialog id="withdrawal-scanner" class="wallet-modal" aria-labelledby="withdrawal-scanner-title">
+  <div class="send-scan-header">
+    <h2 id="withdrawal-scanner-title">Scan QR code</h2>
+    <div class="send-scan-actions">
+      <button id="withdrawal-upload" class="close-modal" type="button" aria-label="Choose QR image" title="Choose QR image"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg?v=scanner-popup#image"></use></svg></button>
+      <button id="withdrawal-stop-scan" class="close-modal" type="button" aria-label="Close scanner" title="Close scanner"><svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#close"></use></svg></button>
+    </div>
+  </div>
+  <div class="send-scan-viewfinder">
+    <video id="withdrawal-camera" autoplay muted playsinline hidden></video>
+    <span aria-hidden="true"></span>
+  </div>
+  <p id="withdrawal-scan-status" role="status" aria-live="polite"></p>
+  <input id="withdrawal-qr-file" type="file" accept="image/*" hidden>
+</dialog><dialog id="tools-modal" class="wallet-modal" aria-labelledby="tools-modal-title"><div class="modal-heading"><h2 id="tools-modal-title">Wallet tools</h2><button class="close-modal" type="button" data-close-modal aria-label="Close wallet tools"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><div class="tools-list"><button type="button" data-open-modal="webhooks-modal"><span aria-hidden="true"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#webhook"></use></svg></span><div>Checkout and webhooks<small>Payment redirects and backend updates</small></div><b><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></b></button><button type="button" data-open-modal="developers-modal"><span><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#grid"></use></svg></span><div>Developer settings<small>Manage your integration key</small></div><b><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></b></button></div></dialog><dialog id="webhooks-modal" class="wallet-modal" aria-labelledby="webhooks-modal-title"><div class="modal-heading"><h2 id="webhooks-modal-title">Checkout and webhooks</h2><button class="close-modal" type="button" data-close-modal aria-label="Close webhooks"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><section id="webhooks"><form id="checkout-success-form"><label for="checkout-success-url">Payment confirmation URL</label><input id="checkout-success-url" type="url" placeholder="https://your-store.com/payment-confirmed" maxlength="2048"><p class="muted fine">Leave blank to show the Fatropay confirmation page.</p><button type="submit">Save redirect</button><p id="checkout-success-message" role="status"></p></form><div class="section-head"><div><p class="eyebrow">SERVER NOTIFICATIONS</p><h2>Webhooks</h2></div><button id="webhook-refresh" class="secondary">Refresh delivery log</button></div><p class="muted">Receive signed payment and settlement updates at your backend. Use payment.confirmed to fulfill an order; late payments have their own event.</p><form id="webhook-form"><label class="sr-only" for="webhook-url">Webhook endpoint</label><input id="webhook-url" name="url" type="url" placeholder="https://your-store.com/webhooks/fatropay" maxlength="2048" required><label class="webhook-toggle"><input id="webhook-enabled" type="checkbox" checked> Enabled</label><button id="webhook-save" type="submit">Save endpoint</button></form><p id="webhook-message" role="status" aria-live="polite"></p><div class="wallet-buttons"><button id="webhook-test" class="secondary" type="button">Send test event</button><button id="webhook-rotate" class="secondary" type="button">Rotate signing secret</button></div><div id="webhook-secret-panel" hidden><p class="muted">Save this signing secret on your backend. It is shown once.</p><pre id="webhook-secret"></pre></div><p class="muted fine">Endpoints must use public HTTPS on port 443. Verify signatures using the raw request body. Failed deliveries retry automatically up to eight times.</p><div class="table-wrap"><table><thead><tr><th>Event</th><th>Delivery</th><th>Attempts / Result</th><th>Action</th></tr></thead><tbody id="webhook-deliveries"><tr><td colspan="4">Loading webhook deliveries…</td></tr></tbody></table></div><div id="webhook-attempts" class="payment-detail" hidden></div></section>
+</dialog><dialog id="developers-modal" class="wallet-modal" aria-labelledby="developers-modal-title"><div class="modal-heading"><h2 id="developers-modal-title">Developer settings</h2><button class="close-modal" type="button" data-close-modal aria-label="Close developer settings"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><section id="integration"><p data-operation-message role="status" aria-live="polite"></p><div class="key-panel"><h2>Your integration key</h2><p class="muted">Generate a key for your server. This replaces the current key and is shown once.</p><button id="generate-key" class="secondary">Generate API key</button><div id="api-key-result" hidden><pre id="api-key"></pre><button id="copy-api-key" class="secondary" type="button">Copy API key</button><p id="api-key-copy-status" role="status"></p></div></div><h2>Custom checkout API</h2><p class="muted">Create a payment from your backend, render checkout on your site, and verify payment with signed webhooks.</p><a class="wallet-docs-link" href="/developers/checkout">Read the API documentation <svg class="ui-icon" aria-hidden="true"><use href="/icons.svg#arrow-up-right"></use></svg></a></section>
 </dialog><dialog id="details-modal" class="wallet-modal" aria-labelledby="details-modal-title"><div class="modal-heading"><h2 id="details-modal-title">Payment details</h2><button class="close-modal" type="button" data-close-modal aria-label="Close payment details"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><div id="detail" class="payment-detail"></div></dialog>
 <dialog id="bitcoin-check-modal" class="wallet-modal" aria-labelledby="bitcoin-check-title"><div class="modal-heading"><h2 id="bitcoin-check-title">Verify Bitcoin transfer</h2><button class="close-modal" type="button" data-close-modal aria-label="Close Bitcoin verification"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">Verify a customer transaction against this exact payment address. This does not bypass confirmation requirements or sweep funds.</p><code id="bitcoin-check-address" class="recovery-address"></code><form id="bitcoin-check-form"><label for="bitcoin-txid">Bitcoin transaction ID</label><input id="bitcoin-txid" maxlength="64" minlength="64" pattern="[a-fA-F0-9]{64}" autocomplete="off" spellcheck="false" required><button id="bitcoin-check-submit" type="submit">Check transaction and provider</button></form><div id="bitcoin-check-result" role="status" aria-live="polite"></div></dialog>
 <dialog id="bitcoin-wallet-modal" class="wallet-modal" aria-labelledby="bitcoin-wallet-title"><div class="modal-heading"><h2 id="bitcoin-wallet-title">Bitcoin withdrawal balance</h2><button class="close-modal" type="button" data-close-modal aria-label="Close Bitcoin balance"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><p class="muted">These are the live outputs at your assigned withdrawal wallet, not the original customer payment address.</p><div id="bitcoin-wallet-status" role="status" aria-live="polite"></div><button type="button" id="bitcoin-wallet-refresh">Refresh confirmation details</button><button type="button" class="text-button" data-open-modal="withdraw-modal">Back to withdrawal <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#arrow-right"></use></svg></button></dialog>
@@ -280,7 +407,7 @@
         <label for="schedule-label">Recipient name (optional)</label>
         <input id="schedule-label" maxlength="80" placeholder="e.g. John">
         <label for="schedule-asset">Asset and network</label>
-        <select id="schedule-asset" required></select>
+        <select data-token-picker id="schedule-asset" required></select>
         <label for="schedule-destination">Recipient wallet address</label>
         <input id="schedule-destination" required maxlength="200" spellcheck="false" autocomplete="off">
         <div class="schedule-fields">
@@ -387,4 +514,4 @@
         <button id="draft-preview-confirm" type="button">Confirm schedule</button>
     </div>
 </dialog>
-<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=qie-mobile"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/credential-digits.js?v=centered"></script><script src="/app.js?v=changelly"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=required-pin"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=required-pin"></script><script type="module" src="/asset-swaps.js?v=required-pin"></script></body></html>
+<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=pull-wallet-only"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/credential-digits.js?v=centered"></script><script src="/app.js?v=account-qie-availability"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=pin-after-quote"></script></body></html>

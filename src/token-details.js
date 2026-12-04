@@ -1,5 +1,4 @@
 import { formatUnits } from 'ethers';
-import { checkoutState } from './checkout.js';
 import { failure } from './chain-utils.js';
 import { networks } from './networks.js';
 import { filterWalletDeposits } from './wallet-history.js';
@@ -35,7 +34,7 @@ export function marketHistory({ apiKey, fetcher = fetch, now = Date.now } = {}) 
     };
 }
 
-export function installTokenDetails(app, { db, requireSession, assets, priceHistory, priceHistorySource = 'CoinGecko', now, walletActivity }) {
+export function installTokenDetails(app, { db, requireSession, assets, priceHistory, priceHistorySource = 'CoinGecko', walletActivity, assignedWallet, sweepDestination }) {
     const path = '/api/v1/wallet/assets/:asset';
     const assetFor = id => {
         const asset = assets.find(candidate => candidate.id === id);
@@ -61,25 +60,28 @@ export function installTokenDetails(app, { db, requireSession, assets, priceHist
                     !/^[\w-]{1,80}$/.test(cursor[1])) throw Error();
             } catch { throw failure(400, 'Invalid activity cursor'); }
         }
-        const checkoutHistory = db.prepare(`
+        const transactionHistory = db.prepare(`
             SELECT * FROM (
-                SELECT id, 'incoming' AS direction, amount, created_at, expires_at, received_at,
-                    status, reference, checkout_token, received_amount, NULL AS transaction_hash, NULL AS from_address, address AS destination FROM payments WHERE merchant_id=? AND network=? AND currency=?
+                SELECT s.id, 'incoming' AS direction, s.amount_units AS amount, s.amount AS display_amount,
+                    s.created_at, s.status, s.tx_hash AS transaction_hash, p.address AS from_address, NULL AS destination, ${sweepDestination && networks[asset.network].family === 'evm' ? 's.raw_tx' : 'NULL'} AS sweep_raw
+                FROM sweeps s JOIN payments p ON p.id=s.payment_id
+                WHERE p.merchant_id=? AND p.network=? AND p.currency=? AND s.status='confirmed'
                 UNION ALL
-                SELECT id, 'outgoing' AS direction, amount_units AS amount, created_at, NULL, NULL,
-                    status, NULL, NULL, NULL, tx_hash, source, destination FROM withdrawals WHERE merchant_id=? AND asset_id=?
+                SELECT id, 'outgoing', amount_units, NULL, created_at, status, tx_hash, source, destination, NULL
+                FROM withdrawals WHERE merchant_id=? AND asset_id=?
             ) AS activity
             ${cursor ? 'WHERE created_at<? OR (created_at=? AND id<?)' : ''}
             ORDER BY created_at DESC,id DESC LIMIT 26
         `).all(merchant, asset.network, asset.symbol, merchant, asset.id, ...(cursor ? [cursor[0],cursor[0],cursor[1]] : []));
         const [saved, wallet] = await Promise.all([
-            checkoutHistory,
+            transactionHistory,
             walletActivity ? walletActivity(asset,merchant).catch(() => null) : []
         ]);
-        const deposits = await filterWalletDeposits(db, asset, merchant, wallet || []);
+        const deposits = await filterWalletDeposits(db, asset, merchant, wallet || [], { keepIncludedSweeps:true });
+        const destination = (deposits.length || saved.some(row => row.direction === 'incoming')) ? await assignedWallet(merchant, asset.network) : null;
         const shown = cursor ? deposits.filter(row => row.created_at < cursor[0] ||
             row.created_at === cursor[0] && row.id < cursor[1]) : deposits;
-        const records = [...saved, ...shown.map(row => ({...row,direction:'incoming',source:'wallet'}))].sort((a,b) => {
+        const records = [...saved, ...shown.map(row => ({...row,direction:'incoming'}))].sort((a,b) => {
             if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1;
             return a.id === b.id ? 0 : a.id < b.id ? 1 : -1;
         });
@@ -89,13 +91,12 @@ export function installTokenDetails(app, { db, requireSession, assets, priceHist
             .replace('/account/', '/tx/');
         res.json({
             data:page.map(item => ({
-                id:item.id, direction:item.direction, amount:formatUnits(item.received_amount ?? item.amount, asset.decimals),
-                created_at:item.created_at, status:item.direction === 'incoming' && !item.source ? checkoutState(item, now()) : item.status,
-                reference:item.reference, ...(item.source ? { source:item.source } : {}),
+                id:item.id, direction:item.direction,
+                amount:item.amount == null ? item.display_amount : formatUnits(item.amount, asset.decimals),
+                created_at:item.created_at, status:item.status, ...(item.included ? { included:true } : {}),
                 ...(item.transaction_hash ? { transaction_hash:item.transaction_hash, transaction_url:explorer + item.transaction_hash } : {}),
                 ...(item.from_address ? { from_address:item.from_address } : {}),
-                ...(item.destination ? { destination:item.destination } : {}),
-                ...(item.received_at || (item.received_amount && item.received_amount !== '0') ? { received:true } : {}), ...(item.checkout_token ? { checkout_url:'/pay/' + item.checkout_token } : {})
+                destination:item.sweep_raw ? sweepDestination(item.sweep_raw, asset) : item.destination ?? (item.direction === 'incoming' ? destination : null)
             })),
             ...(wallet === null ? { wallet_history_unavailable:true } : {}),
             next:records.length > page.length ? Buffer.from(JSON.stringify([last.created_at,last.id])).toString('base64url') : null

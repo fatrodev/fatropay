@@ -18,7 +18,7 @@ for (const { environment, chainId, assetId, explorer } of sandboxes)
 test(environment + ' checkout and withdrawals use the sandbox asset and sign on the correct chain', async () => {
     let rpcChain = chainId;
     const sent = [];
-    const app = await createApp({ ...config, environment, chainId, dbPath:':memory:', feeBps:0,
+    const app = await createApp({ ...config, environment, chainId, dbPath:':memory:', feeBps:0, autoSweep:false,
         priceFeed:async () => ({ [assetId]:{ usd:2500, updated_at:new Date().toISOString() } }),
         provider:{
             getNetwork:async () => ({ chainId:rpcChain }), getBlockNumber:async () => 100,

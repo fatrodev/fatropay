@@ -1,14 +1,20 @@
 import { randomBytes } from 'node:crypto';
 import { checkoutState } from './checkout.js';
 import { failure } from './chain-utils.js';
+import { invoicePdf } from './invoice-pdf.js';
 import { invoiceDraft, invoiceIssues, invoiceTotals } from '../public/invoice-data.js';
 
 const endpoint = '/api/v1/invoices';
 const publicEndpoint = '/api/invoice';
 const tokenPattern = /^[0-9a-f]{48}$/;
+const deletionKey = token => 'invoice-deleted:' + token;
+const emptyPayment = payment => payment.status === 'pending' && !payment.received_at &&
+    (payment.received_amount == null || payment.received_amount === '0') &&
+    (payment.confirmed_received_amount == null || payment.confirmed_received_amount === '0');
+const canDelete = (payment, selectedAsset) => payment ? emptyPayment(payment) : !selectedAsset;
 const numberFor = number => 'INV-' + String(number).padStart(6, '0');
 
-export async function installInvoices(app, { db, now, requireSession, createSession, readSession, alerts, testnet = false, availableAssets }) {
+export async function installInvoices(app, { db, now, requireSession, createSession, readSession, paymentBalances, alerts, testnet = false, availableAssets }) {
     await db.initializeSqliteSchema(`
         CREATE TABLE IF NOT EXISTS invoices (
             token TEXT PRIMARY KEY, merchant_id TEXT NOT NULL REFERENCES merchants(id) ON DELETE CASCADE,
@@ -17,14 +23,15 @@ export async function installInvoices(app, { db, now, requireSession, createSess
             UNIQUE (merchant_id, number), UNIQUE (merchant_id, client_id)
         );
     `);
+    const wasDeleted = token => db.prepare('SELECT 1 FROM app_meta WHERE key=?').get(deletionKey(token));
     const readPublic = async token => {
         const row = tokenPattern.test(token) && await db.prepare('SELECT * FROM invoices WHERE token=?').get(token);
-        if (!row) throw failure(404, 'Invoice not found');
+        if (!row || await wasDeleted(token)) throw failure(404, 'Invoice not found');
         return row;
     };
     const sessionFor = id => id ? readSession(id) : null;
     const paymentFor = session => session?.payment_id ? db.prepare(
-        'SELECT status,received_at,expires_at,checkout_token FROM payments WHERE id=? AND merchant_id=?'
+        'SELECT * FROM payments WHERE id=? AND merchant_id=?'
     ).get(session.payment_id, session.merchant_id) : null;
     function view(row, payment, session) {
         return { ...JSON.parse(row.details), number:numberFor(row.number), issued_at:row.issued_at,
@@ -37,17 +44,72 @@ export async function installInvoices(app, { db, now, requireSession, createSess
         await readPublic(req.params.token);
         invoicePage(req, res);
     });
+    app.get(publicEndpoint + '/:token/pdf', async (req, res) => {
+        const invoice = await readPublic(req.params.token);
+        const session = await sessionFor(invoice.session_id);
+        const data = view(invoice, await paymentFor(session), session);
+        const url = new URL(data.invoice_url, req.protocol + '://' + (req.get('host') || 'localhost'));
+        const pdf = invoicePdf(data, url.href);
+        res.set({ 'Cache-Control':'no-store', 'X-Robots-Tag':'noindex, nofollow' }).attachment(data.number + '.pdf');
+        pdf.pipe(res);
+        pdf.end();
+    });
     app.get('/api/invoice/:token', async (req, res) => {
         const invoice = await readPublic(req.params.token);
         const session = await sessionFor(invoice.session_id);
         res.json(view(invoice, await paymentFor(session), session));
     });
     app.get(endpoint, requireSession, async (req, res) => {
-        const rows = await db.prepare('SELECT * FROM invoices WHERE merchant_id=? ORDER BY number DESC').all(req.merchant.id);
+        const rows = await db.prepare(`SELECT i.*,s.asset_id AS selected_asset,p.status AS payment_status,
+            p.received_at AS payment_received_at,p.expires_at AS payment_expires_at,
+            p.received_amount,p.confirmed_received_amount
+            FROM invoices i LEFT JOIN usd_checkout_sessions s ON s.id=i.session_id
+            LEFT JOIN payments p ON p.id=s.payment_id
+            WHERE i.merchant_id=? AND NOT EXISTS (SELECT 1 FROM app_meta WHERE key='invoice-deleted:' || i.token)
+            ORDER BY i.number DESC`).all(req.merchant.id);
         res.json({ data:rows.map(row => {
-            const { company, customer, number, invoice_url, total_cents, issued_at } = view(row);
-            return { company, customer, number, invoice_url, total_cents, issued_at };
+            const payment = row.payment_status ? { status:row.payment_status, received_at:row.payment_received_at,
+                expires_at:row.payment_expires_at, received_amount:row.received_amount,
+                confirmed_received_amount:row.confirmed_received_amount } : null;
+            const { company, customer, number, invoice_url, total_cents, issued_at, status } = view(row, payment, {asset_id:row.selected_asset});
+            return { company, customer, number, invoice_url, total_cents, issued_at, status, can_delete:canDelete(payment, row.selected_asset) };
         }) });
+    });
+    app.delete(endpoint + '/:token', requireSession, async (req, res) => {
+        const token = req.params.token;
+        if (!tokenPattern.test(token)) throw failure(404, 'Invoice not found');
+        await db.serialized('invoice-checkout:' + token, async () => {
+            const invoice = await db.prepare('SELECT * FROM invoices WHERE token=? AND merchant_id=?').get(token, req.merchant.id);
+            if (!invoice) throw failure(404, 'Invoice not found');
+            if (await wasDeleted(token)) return;
+            const revoke = async () => {
+                const session = await sessionFor(invoice.session_id);
+                const payment = await paymentFor(session);
+                if (!canDelete(payment, session?.asset_id))
+                    throw failure(409, 'Only unpaid invoices can be deleted.');
+                const deletedAt = new Date(now()).toISOString();
+                if (payment) {
+                    let balances;
+                    try { balances = await paymentBalances(payment); }
+                    catch { throw failure(503, 'Could not verify whether this invoice received funds. Try again shortly.'); }
+                    if (balances.latest > 0n || balances.confirmed > 0n)
+                        throw failure(409, 'This invoice has received funds and cannot be deleted.');
+                    // Keep the payment record for any funds that arrive at the old address.
+                    const updated = await db.prepare(`UPDATE payments SET expires_at=CASE WHEN expires_at>? THEN ? ELSE expires_at END
+                        WHERE id=? AND merchant_id=? AND status='pending' AND received_at IS NULL
+                        AND (received_amount IS NULL OR received_amount='0')
+                        AND (confirmed_received_amount IS NULL OR confirmed_received_amount='0')`)
+                        .run(deletedAt, deletedAt, payment.id, invoice.merchant_id);
+                    if (!updated.changes) throw failure(409, 'The invoice payment status changed. Refresh and try again.');
+                }
+                if (session) await db.prepare('UPDATE usd_checkout_sessions SET expires_at=? WHERE id=? AND expires_at>?')
+                    .run(deletedAt, session.id, deletedAt);
+                await db.prepare('INSERT INTO app_meta(key,value) VALUES(?,?)').run(deletionKey(token), deletedAt);
+            };
+            if (invoice.session_id) await db.serialized('usd-checkout:select:' + invoice.session_id, revoke);
+            else await revoke();
+        });
+        res.json({ deleted:true });
     });
     app.post(endpoint, requireSession, async (req, res) => {
         const { client_id } = req.body;
@@ -65,6 +127,7 @@ export async function installInvoices(app, { db, now, requireSession, createSess
         const result = await db.serialized('invoices:' + merchantId, async () => {
             const existing = await db.prepare('SELECT * FROM invoices WHERE merchant_id=? AND client_id=?').get(merchantId, client_id);
             if (existing) {
+                if (await wasDeleted(existing.token)) throw failure(409, 'This invoice was deleted. Create a new invoice.');
                 if (existing.details !== details) throw failure(409, 'This invoice request was already used with different details');
                 return { invoice:existing, created:false };
             }
@@ -78,7 +141,9 @@ export async function installInvoices(app, { db, now, requireSession, createSess
                 numberFor(invoice.number) + ' for ' + draft.customer + ' was published. Open Fatropay to view or share the invoice.');
             return { invoice, created:true };
         });
-        res.status(result.created ? 201 : 200).json(view(result.invoice));
+        const session = await sessionFor(result.invoice.session_id);
+        const payment = await paymentFor(session);
+        res.status(result.created ? 201 : 200).json({ ...view(result.invoice, payment, session), can_delete:canDelete(payment, session?.asset_id) });
     });
     app.post(publicEndpoint + '/:token/checkout', async (req, res) => {
         if (req.get('Sec-Fetch-Site') === 'cross-site') throw failure(403, 'Open checkout from the invoice page');

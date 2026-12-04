@@ -17,6 +17,7 @@
     "@bitpay-labs/bitcore-lib-cash": "^11.10.4",
     "@solana/spl-token": "^0.4.14",
     "@solana/web3.js": "^1.98.4",
+    "@vercel/functions": "^3.12.1",
     "@walletconnect/relay-auth": "1.1.0",
     "@walletconnect/sign-client": "2.26.1",
     "better-sqlite3": "^12.0.0",
@@ -26,6 +27,7 @@
     "esbuild": "0.28.2",
     "ethers": "^6.0.0",
     "express": "^5.0.0",
+    "pdfkit": "^0.21.0",
     "pg": "^8.23.0",
     "tiny-secp256k1": "^2.2.4",
     "tronweb": "^6.5.1"

@@ -317,10 +317,11 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
         });
         res.set('Cache-Control','no-store').json({qie_id:null});
     });
+    const sandbox = activeNetworks.find(network => network.id === primaryNetwork && network.testnet);
     app.get('/api/v1/account/profile', requireSession, async (req, res) => {
         const username = await usernameFor(req.session.user_id);
         const [qie_id, two_factor_enabled] = await Promise.all([qie.nameFor(req.session.user_id), twoFactor?.enabled(req.session.user_id)]);
-        res.set('Cache-Control', 'no-store').json({ name:req.merchant.name, username, email:req.session.email, qie_id, two_factor_enabled:!!two_factor_enabled });
+        res.set('Cache-Control', 'no-store').json({ name:req.merchant.name, username, email:req.session.email, qie_id, qie_id_available:!sandbox, two_factor_enabled:!!two_factor_enabled });
     });
     app.patch('/api/v1/account/profile', requireSession, async (req, res) => {
         const name = req.body?.name === undefined ? req.merchant.name : typeof req.body.name === 'string' ? req.body.name.trim() : '';
@@ -359,7 +360,6 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
     app.get('/chat/preview', accountPreview('embedded-checkout.html'));
     app.get('/invoice-preview', accountPreview('invoice.html'));
     const loginPage = new URL('../public/login.html', import.meta.url);
-    const sandbox = activeNetworks.find(network => network.id === primaryNetwork && network.testnet);
     if (sandbox) {
         const sandboxLogin = (await readFile(loginPage, 'utf8'))
             .replace('<body class="auth-page">', '<body class="auth-page" data-sandbox="' + sandbox.name + '">')

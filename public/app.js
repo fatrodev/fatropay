@@ -1,5 +1,6 @@
 const $ = selector => document.querySelector(selector);
 let csrf = '', pending = null, walletAddress = '', loading = null, receiveAssetId = '', receiveSymbol = null, lastWallet = null, paymentAssets = [], assetsExpanded = false;
+let recentlyActiveCheckout = false;
 let sessionRequest, pinEnabled = false, idleDeadline = 0, idleTimer, lastActivity = 0, activityRequest;
 const message = text => { $('#message').textContent = text; $('#payment-message').textContent = text; const local=document.querySelector('dialog[open] [data-operation-message]');if(local)local.textContent=text; };
 const usd = FatropayAssets.usd;
@@ -22,12 +23,12 @@ function checkLocked(response) {
     throw Error('Unlock your wallet with your transaction PIN');
   }
 }
-async function api(path, options={}) {
+async function api(path, options={}, readResponse) {
   if (lockDialog.open) throw Error('Unlock your wallet with your transaction PIN');
   if (options.method && !['GET','HEAD'].includes(options.method) && !await dashboardSession()) throw Error('Session expired');
   const response = await fetch('/api/v1' + path, {...options, headers:{'Content-Type':'application/json', 'X-CSRF-Token':csrf, ...options.headers}});
   checkLocked(response);
-  const body = await response.json();
+  const body = response.ok && readResponse ? await readResponse(response) : await response.json();
   if (response.status === 401) { location.assign('/login'); throw Error('Session expired'); }
   if (!response.ok) throw Error(body.error || 'Request failed');
   return body;
@@ -189,29 +190,86 @@ function renderWallet(wallet) {
   FatropayToken.update(wallet);
 }
 $('#assets-more').onclick=()=>{assetsExpanded=!assetsExpanded;if(lastWallet)renderWallet(lastWallet);};
+function sendChoices(wallet) {
+  return wallet.assets.filter(asset => asset.configured !== false && asset.address &&
+    (asset.available_balance ?? asset.confirmed_balance ?? asset.legacy_wallet?.available_balance) != null);
+}
 function updateWithdrawalAssets(wallet) {
-  const select=$('#withdrawal-asset'),prior=select.value;
-  select.replaceChildren(...wallet.assets.map(asset=>{const option=element('option',asset.symbol+' · '+asset.network_name+' · '+(asset.confirmed_balance===null?'Unavailable':(FatropayToken.hidden ? '••••' : tokenLabel(asset.confirmed_balance,asset.symbol,asset.id))+' confirmed'));option.value=asset.id;option.disabled=!asset.address||asset.confirmed_balance===null;return option;}));
-  if([...select.options].some(o=>o.value===prior))select.value=prior;
-  if(select.selectedOptions[0]?.disabled&&!$('#withdraw-modal').open){const first=[...select.options].find(o=>!o.disabled);if(first)select.value=first.value;}
+  if ($('#withdraw-modal').open && !$('#send-asset-view').hidden) renderSendList(sendChoices(wallet));
   renderWithdrawalBalance();
 }
+function receiveChoices(wallet) {
+  return wallet.assets.filter(asset => asset.configured && asset.address && (!receiveSymbol || asset.symbol === receiveSymbol));
+}
+const walletAssetGroup = { receive:'', send:'' };
+function renderWalletAssetList(view, choices, onSelect, unavailable, activeCoin = walletAssetGroup[view]) {
+  const list = $('#'+view+'-assets'), search = $('#'+view+'-search');
+  search.hidden = Boolean(activeCoin);
+  const rows = TokenPicker.coinRows(choices, search.value, activeCoin);
+  const signature = JSON.stringify([activeCoin, rows.map(({networks})=>networks.map(asset=>asset.id))]);
+  if (list.dataset.assets !== signature) {
+    list.dataset.assets = signature;
+    list.replaceChildren(...rows.map(({asset,networks}) => {
+      const grouped = networks.length > 1;
+      const row = element('li'), button = element('button',null,'wallet-asset-row token-network-row' + (grouped ? ' wallet-token-stack' : ''));
+      const logo = element('img'), label = element('span');
+      logo.src = asset.logo;
+      logo.alt = '';
+      logo.width = logo.height = 32;
+      label.append(element('strong',asset.symbol), element('small', grouped ? networks.length + ' networks' : asset.network_name));
+      button.type = 'button';
+      button.dataset.asset = grouped ? asset.symbol : asset.id;
+      const mark = grouped ? null : TokenPicker.networkMark(asset);
+      if (mark) button.append(mark);
+      button.append(logo,label,FatropayIcon('arrow-right'));
+      button.onclick = () => {
+        if (!grouped) return onSelect(asset);
+        walletAssetGroup[view] = asset.symbol;
+        search.value = '';
+        if (view === 'send') renderSendList(sendChoices(lastWallet));
+        else renderReceive(lastWallet);
+        const heading = view === 'send' ? $('#withdraw-modal-title') : $('#receive-modal-title');
+        heading.focus();
+      };
+      row.append(button);
+      return row;
+    }));
+  }
+  $('#'+view+'-assets-status').textContent = rows.length ? '' : choices.length ? 'No matching tokens.' : unavailable;
+}
+function renderReceiveList(choices) {
+  renderWalletAssetList('receive', choices, asset => {
+    receiveAssetId = asset.id;
+    $('#receive-message').textContent = '';
+    renderReceive(lastWallet);
+    $('#receive-modal-title').focus();
+    void refreshReceivingAsset();
+  }, 'No receiving addresses are available.', receiveSymbol || walletAssetGroup.receive);
+}
+function renderSendList(choices) {
+  const coin = walletAssetGroup.send;
+  $('#withdrawal-back').hidden = !coin;
+  $('#withdraw-modal-title').textContent = coin ? 'Send ' + coin : 'Send crypto';
+  renderWalletAssetList('send', choices, asset => selectSendAsset(asset.id), 'No sending wallets are available.');
+}
 function renderReceive(wallet) {
-  const selector = $('#wallet-network');
-  const choices = wallet.assets.filter(asset => asset.configured && asset.address && (!receiveSymbol || asset.symbol === receiveSymbol));
-  selector.replaceChildren(...choices.map(asset => {
-    const option = element('option', asset.symbol + ' · ' + asset.network_name);
-    option.value = asset.id;
-    return option;
-  }));
-  const selected = choices.find(asset => asset.id === receiveAssetId) || choices[0];
-  receiveAssetId = selected?.id || '';
-  selector.value = receiveAssetId;
-  selector.disabled = choices.length < 2;
-  $('#receive-modal-title').textContent = receiveSymbol ? 'Receive ' + receiveSymbol : 'Receive crypto';
-  const network = wallet.wallets.find(n => n.id === selected?.network);
-  walletAddress = selected?.address || '';
+  const choices = receiveChoices(wallet);
+  const selected = choices.find(asset => asset.id === receiveAssetId);
+  const network = selected && wallet.wallets.find(n => n.id === selected.network);
+  const showAddress = Boolean(selected && network);
+  $('#receive-asset-view').hidden = showAddress;
+  $('#receive-address-view').hidden = !showAddress;
+  const coin = selected?.symbol || receiveSymbol || walletAssetGroup.receive;
+  $('#receive-back').hidden = !showAddress && !coin;
+  $('#receive-modal-title').textContent = coin ? 'Receive ' + coin : 'Receive crypto';
+  walletAddress = showAddress ? selected.address : '';
+  if (!showAddress) {
+    receiveAssetId = '';
+    if ($('#receive-modal').open) renderReceiveList(choices);
+    return;
+  }
   $('#wallet-address').textContent = walletAddress || 'Receiving address unavailable.';
+  $('#receive-network-note').textContent = 'Send only '+selected.symbol+' on '+network.name+' to this address.';
   const qr = $('#receive-qr'), qrPanel = $('#receive-qr-panel');
   qrPanel.hidden = !walletAddress;
   if (walletAddress && $('#receive-modal').open) {
@@ -225,18 +283,61 @@ function renderReceive(wallet) {
     qr.alt = 'QR code for your ' + label + ' receiving address';
     $('#receive-qr-label').textContent = 'Scan to receive · ' + label;
   }
+  const balance = selected?.available_balance ?? selected?.confirmed_balance;
+  const receiveBalance = $('#receive-balance');
+  receiveBalance.hidden = balance == null;
+  if (!receiveBalance.hidden) {
+    const value = 'Available balance ' + (FatropayToken.hidden ? '••••' : tokenLabel(balance,selected.symbol,selected.id));
+    if (receiveBalance.textContent !== value) receiveBalance.textContent = value;
+  }
   $('#copy-address').disabled = !walletAddress;
   $('#wallet-explorer').hidden = !walletAddress;
   if (walletAddress) $('#wallet-explorer').href = network.explorer + walletAddress;
   $('#gas-note').textContent = !network ? '' : ['bitcoin','bitcoincash'].includes(network.id) ? 'Sweep fees are deducted from the payment in ' + network.native_symbol + '. Use only ' + network.name + ' for this address.' :
     network.id === 'solana' ? 'Keep SOL here for SPL token transaction fees and associated token account rent.' : 'Keep ' + network.native_symbol + ' on ' + network.name + ' here for token settlement gas. Gas top-ups are sent automatically from this wallet.';
 }
-$('#wallet-network').onchange = event => { receiveAssetId = event.target.value; if (lastWallet) renderReceive(lastWallet); };
+let receiveRefresh;
+async function refreshReceivingAsset() {
+  const assetId = receiveAssetId;
+  if (!assetId || !lastWallet || receiveRefresh) return;
+  receiveRefresh = true;
+  const walletAtRequest = lastWallet;
+  try {
+    const result = await api('/wallet/receive-balance/' + encodeURIComponent(assetId));
+    if (!$('#receive-modal').open || receiveAssetId !== assetId || lastWallet !== walletAtRequest) return;
+    const asset = lastWallet?.assets.find(item => item.id === assetId);
+    if (!asset || (asset.balance === result.balance && asset.available_balance === result.available_balance)) return;
+    Object.assign(asset,result,{error:null});
+    asset.reference_value_usd = Number.isFinite(asset.price_usd) ? Number(asset.balance)*asset.price_usd : null;
+    lastWallet.valuation_complete = lastWallet.assets.every(item => item.reference_value_usd !== null);
+    lastWallet.reference_total_usd = lastWallet.valuation_complete
+      ? lastWallet.assets.reduce((total,item) => total+item.reference_value_usd,0) : null;
+    renderWallet(lastWallet);
+  } catch {} finally { receiveRefresh = false; }
+}
+$('#receive-search').oninput = () => { if(lastWallet)renderReceiveList(receiveChoices(lastWallet)); };
+$('#receive-back').onclick = () => {
+ const previous = receiveAssetId || walletAssetGroup.receive;
+ if ((!receiveAssetId && receiveSymbol) || (receiveSymbol && receiveChoices(lastWallet).length <= 1)) {
+  closeWalletModal($('#receive-modal'));
+  $('#token-receive')?.focus();
+  return;
+ }
+ if (!receiveAssetId) walletAssetGroup.receive = '';
+ receiveAssetId = '';
+ $('#receive-message').textContent = '';
+ renderReceive(lastWallet);
+ const options = [...$('#receive-assets').querySelectorAll('button')];
+ (options.find(button=>button.dataset.asset===previous) || options[0] || $('#receive-modal-title')).focus();
+};
 function tokenLabel(amount, symbol, assetId) {
   const price = lastWallet?.assets.find(asset => asset.id === assetId)?.price_usd;
   return FatropayAmount.label(amount,{symbol,price})+' '+symbol;
 }
 function renderPayments(payments) {
+  const now = Date.now();
+  recentlyActiveCheckout = payments.some(payment => Date.parse(payment.expires_at) + 5 * 60000 > now &&
+    ['pending', 'confirming', 'paid', 'sweeping'].includes(payment.status));
   $('#payment-count').textContent = payments.length + (payments.length === 1 ? ' payment' : ' payments');
   $('#rows').replaceChildren();
   for (const payment of payments) {
@@ -296,10 +397,14 @@ async function run(fn) {
   catch (error) { message(error.message); }
 }
 $('#copy-address').onclick = () => run(async () => { await navigator.clipboard.writeText(walletAddress); $('#copy-address').textContent = 'Copied'; setTimeout(() => { $('#copy-address').textContent = 'Copy address'; }, 2000); });
-$('#logout').onclick = () => run(async () => {
-  const response = await fetch('/api/auth/logout', {method:'POST', headers:{'Content-Type':'application/json', 'X-Fatropay-Client':'dashboard', 'X-CSRF-Token':csrf}, body:'{}'});
-  if (!response.ok) throw Error('Could not sign out'); location.assign('/login');
-});
+$('#logout').onclick = () => {
+  if (!confirm('Sign out of Fatropay?')) return;
+  return run(async () => {
+    const response = await fetch('/api/auth/logout', {method:'POST', headers:{'Content-Type':'application/json', 'X-Fatropay-Client':'dashboard', 'X-CSRF-Token':csrf}, body:'{}'});
+    if (!response.ok) throw Error('Could not sign out');
+    location.assign('/login');
+  });
+};
 $('#generate-key').onclick = () => run(async () => {
   if (!await ensureTransactionPin()) return;
   if (!confirm('Replace your API key? Existing integrations using the old key will stop working.')) return;
@@ -312,13 +417,27 @@ $('#generate-key').onclick = () => run(async () => {
   };
   const body = await withTransactionPin('Authorize API key rotation', rotate);
   if (!body) return;
-  $('#api-key').hidden = false; $('#api-key').textContent = body.api_key;
+  $('#api-key').textContent = body.api_key;
+  $('#api-key-copy-status').textContent = '';
+  $('#api-key-result').hidden = false;
 });
+$('#copy-api-key').onclick = async () => {
+  const key = $('#api-key').textContent;
+  if (!key) return;
+  const status = $('#api-key-copy-status');
+  try {
+    await navigator.clipboard.writeText(key);
+    status.textContent = 'API key copied.';
+  } catch {
+    status.textContent = 'Copy unavailable. Select and copy the key above.';
+  }
+};
 let webhookLoading=false;
 async function loadWebhooks(){
   if(webhookLoading)return;webhookLoading=true;
   try{
-    const [settings,deliveries]=await Promise.all([api('/webhooks'),api('/webhooks/deliveries')]);
+    const [settings,deliveries,checkoutSettings]=await Promise.all([api('/webhooks'),api('/webhooks/deliveries'),api('/checkout-settings')]);
+    if(document.activeElement!==$('#checkout-success-url'))$('#checkout-success-url').value=checkoutSettings.success_url||'';
     if(document.activeElement!==$('#webhook-url'))$('#webhook-url').value=settings.url||'';
     $('#webhook-enabled').checked=settings.url?settings.enabled:true;
     $('#webhook-test').disabled=!settings.enabled;$('#webhook-rotate').disabled=!settings.url;
@@ -345,6 +464,17 @@ async function webhookRun(fn,success='Up to date.'){
   catch(error){$('#webhook-message').textContent=error.message;}
 }
 function showWebhookSecret(settings){if(settings.signing_secret){$('#webhook-secret-panel').hidden=false;$('#webhook-secret').textContent=settings.signing_secret;}}
+$('#checkout-success-form').onsubmit=async event=>{
+  event.preventDefault();
+  const button=event.currentTarget.querySelector('button'), message=$('#checkout-success-message');
+  button.disabled=true;
+  try{
+    const result=await api('/checkout-settings',{method:'PUT',body:JSON.stringify({success_url:$('#checkout-success-url').value.trim()})});
+    $('#checkout-success-url').value=result.success_url||'';
+    message.textContent=result.success_url?'Redirect saved.':'Fatropay confirmation page restored.';
+  }catch(error){message.textContent=error.message;}
+  finally{button.disabled=false;}
+};
 $('#webhook-form').onsubmit=event=>{
   event.preventDefault();if($('#webhook-save').disabled)return;
   webhookRun(async()=>{$('#webhook-save').disabled=true;try{const settings=await api('/webhooks',{method:'PUT',body:JSON.stringify({url:$('#webhook-url').value,enabled:$('#webhook-enabled').checked})});showWebhookSecret(settings);await loadWebhooks();}finally{$('#webhook-save').disabled=false;}},'Webhook settings saved.');
@@ -352,7 +482,144 @@ $('#webhook-form').onsubmit=event=>{
 $('#webhook-test').onclick=()=>webhookRun(async()=>{await api('/webhooks/test',{method:'POST',body:'{}'});await loadWebhooks();},'Test event queued. Refresh the delivery log to see its result.');
 $('#webhook-rotate').onclick=()=>{if(!confirm('Rotate the signing secret? Update your receiver afterward. Outstanding deliveries will be cancelled; replay them once your receiver is ready.'))return;webhookRun(async()=>{showWebhookSecret(await api('/webhooks/rotate-secret',{method:'POST',body:'{}'}));await loadWebhooks();},'Signing secret rotated. Update your receiver before replaying events.');};
 $('#webhook-refresh').onclick=()=>webhookRun(loadWebhooks);
-$('#refresh').onclick = () => run(load);
+const pullStatus = $('#wallet-pull-status');
+const pullIndicator = $('#wallet-pull-indicator');
+const pullContent = document.querySelector('.wallet-pull-content');
+function showWalletPull(distance = 0, refreshing = false) {
+  const offset = Math.min(distance * 0.55, 64);
+  pullContent.style.setProperty('--wallet-pull-offset', offset + 'px');
+  pullIndicator.style.setProperty('--wallet-pull-offset', offset + 'px');
+  pullIndicator.style.setProperty('--wallet-pull-angle', distance * 1.25 + 'deg');
+  const state = refreshing ? 'refreshing' : distance ? 'dragging' : 'idle';
+  pullContent.dataset.pull = pullIndicator.dataset.pull = state;
+}
+const pullThreshold = 72;
+let pullStart, pullDistance = 0, pullRefreshing = false;
+function resetWalletPull() {
+  pullStart = undefined;
+  pullDistance = 0;
+  if (!pullRefreshing) {
+    showWalletPull();
+    pullStatus.textContent = '';
+  }
+}
+$('#token-page').addEventListener('wallet:token-open', () => {
+  resetWalletPull();
+  showWalletPull();
+  pullStatus.textContent = '';
+});
+document.addEventListener('touchstart', event => {
+  resetWalletPull();
+  if (pullRefreshing || window.scrollY > 0 || event.touches.length !== 1 ||
+      document.querySelector('dialog[open]') || !event.target.closest('.wallet-pull-content') ||
+      event.target.closest('#token-page, .table-wrap, input, select, textarea')) return;
+  const {clientX, clientY} = event.touches[0];
+  pullStart = {clientX, clientY};
+}, {passive: true});
+document.addEventListener('touchmove', event => {
+  if (!pullStart) return;
+  const {clientX, clientY} = event.touches[0];
+  const distance = clientY - pullStart.clientY;
+  if (event.touches.length !== 1 || window.scrollY > 0 ||
+      distance < -8 || Math.abs(clientX - pullStart.clientX) > Math.max(8, distance)) {
+    resetWalletPull();
+    return;
+  }
+  if (distance <= 8 && !pullDistance) return;
+  if (event.cancelable) event.preventDefault();
+  pullDistance = Math.max(0, distance);
+  showWalletPull(pullDistance);
+  const label = pullDistance >= pullThreshold ? 'Release to refresh' : 'Pull to refresh';
+  if (pullStatus.textContent !== label) pullStatus.textContent = label;
+}, {passive: false});
+document.addEventListener('touchcancel', resetWalletPull, {passive: true});
+document.addEventListener('touchend', async () => {
+  const shouldRefresh = pullDistance >= pullThreshold && !pullRefreshing;
+  if (!shouldRefresh) {
+    resetWalletPull();
+    return;
+  }
+  pullRefreshing = true;
+  showWalletPull(100, true);
+  resetWalletPull();
+  pullStatus.textContent = 'Refreshing wallet…';
+  try {
+    await Promise.all([load(), $('#panel-transfers').hidden ? null : loadWithdrawals()]);
+  } catch (error) {
+    message(error.message);
+  } finally {
+    pullRefreshing = false;
+    resetWalletPull();
+  }
+}, {passive: true});
+const allowAllPaymentTokens = $('#payment-allow-all'), choosePaymentTokens = $('#payment-choose-tokens');
+const paymentTokenList = $('#payment-token-list'), paymentTokensStatus = $('#payment-tokens-status');
+let paymentRegistry, paymentCatalog=[], paymentCoin='';
+const selectedPaymentTokens = new Set();
+function loadPaymentRegistry() {
+  return paymentRegistry ||= api('/assets').then(registry => {
+    renderPaymentTokens(registry.data);
+    $('#payment-window').textContent = 'Each payment page has a ' + registry.checkout_duration_minutes + '-minute payment window.';
+    return registry;
+  }).catch(error => {
+    paymentRegistry = undefined;
+    paymentTokensStatus.textContent = error.message;
+    throw error;
+  });
+}
+function setPaymentTokenMode(all) {
+  allowAllPaymentTokens.setAttribute('aria-pressed', String(all));
+  choosePaymentTokens.setAttribute('aria-pressed', String(!all));
+  $('#payment-token-panel').hidden = all;
+  if (!all) void loadPaymentRegistry().catch(() => {});
+}
+allowAllPaymentTokens.onclick = () => setPaymentTokenMode(true);
+choosePaymentTokens.onclick = () => setPaymentTokenMode(false);
+function renderPaymentTokens(assets) {
+  paymentCatalog = assets.filter(asset => asset.enabled !== false);
+  paymentAssets = paymentCatalog.map(asset => asset.id);
+  renderPaymentTokenChoices();
+}
+function renderPaymentTokenChoices() {
+  const back = $('#payment-token-back');
+  back.hidden = !paymentCoin;
+  paymentTokensStatus.textContent = paymentCatalog.length ? '' : 'No supported tokens are available.';
+  paymentTokenList.replaceChildren(...TokenPicker.coinRows(paymentCatalog, '', paymentCoin).map(({asset,networks}) => {
+    const grouped = networks.length > 1;
+    const row = element(grouped ? 'button' : 'label',null,'payment-token-option token-network-row' + (grouped ? ' wallet-token-stack' : ''));
+    const logo = element('img'), name = element('span');
+    logo.src = asset.logo;
+    logo.alt = '';
+    logo.width = logo.height = 24;
+    if (grouped) {
+      row.type = 'button';
+      const count = networks.filter(entry => selectedPaymentTokens.has(entry.id)).length;
+      name.textContent = asset.symbol + ' · ' + networks.length + ' networks' + (count ? ' · ' + count + ' selected' : '');
+      row.append(logo, name, FatropayIcon('arrow-right'));
+      row.onclick = () => {
+        paymentCoin = asset.symbol;
+        renderPaymentTokenChoices();
+        back.focus();
+      };
+    } else {
+      const checkbox = element('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = asset.id;
+      checkbox.checked = selectedPaymentTokens.has(asset.id);
+      checkbox.onchange = () => checkbox.checked ? selectedPaymentTokens.add(asset.id) : selectedPaymentTokens.delete(asset.id);
+      name.textContent = asset.symbol + ' · ' + asset.network_name;
+      const mark = TokenPicker.networkMark(asset);
+      if (mark) row.append(mark);
+      row.append(checkbox, logo, name);
+    }
+    return row;
+  }));
+}
+$('#payment-token-back').onclick = () => {
+  paymentCoin = '';
+  renderPaymentTokenChoices();
+  choosePaymentTokens.focus();
+};
 $('#create').onsubmit = async event => {
   event.preventDefault();
   if ($('#create-button').disabled) return;
@@ -363,7 +630,11 @@ $('#create').onsubmit = async event => {
       if(!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(raw))throw Error('Enter a USD amount with up to two decimal places.');
       const [whole,fraction='']=raw.split('.'),cents=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
       if(cents<100n||cents>100000000n)throw Error('Enter a USD amount between $1 and $1,000,000.');
-      const signature=JSON.stringify({usd_cents:Number(cents),reference:$('#reference').value,allowed_asset_ids:paymentAssets});
+      await loadPaymentRegistry();
+      const accepted = allowAllPaymentTokens.getAttribute('aria-pressed') === 'true' ? paymentAssets :
+        paymentAssets.filter(id => selectedPaymentTokens.has(id));
+      if (!accepted.length) throw Error('Choose at least one token and network.');
+      const signature=JSON.stringify({usd_cents:Number(cents),reference:$('#reference').value,allowed_asset_ids:accepted});
       if (!pending || pending.signature !== signature) pending = {signature, id:crypto.randomUUID()};
       const payment = await api('/checkout-sessions', {method:'POST', headers:{'Idempotency-Key':pending.id}, body:signature});
       pending=null;
@@ -376,10 +647,9 @@ $('#create').onsubmit = async event => {
 };
 run(async () => {
   if (!await dashboardSession()) return;
-  const [merchant, registry] = await Promise.all([api('/merchant'), api('/assets')]);
+  void loadPaymentRegistry().catch(() => {});
+  const merchant = await api('/merchant');
   $('#wallet-title').textContent = merchant.name;
-  $('#payment-window').textContent = 'Each payment page has a ' + registry.checkout_duration_minutes + '-minute payment window.';
-  paymentAssets=registry.data.map(asset=>asset.id);
   await Promise.all([load(),loadWebhooks()]);
   async function refreshActivity() {
     if (document.hidden) return;
@@ -388,7 +658,13 @@ run(async () => {
     } catch (error) { message(error.message); }
   }
   setInterval(refreshActivity, 12000);
-  setInterval(() => { if (!document.hidden) load().catch(error => message(error.message)); }, 30000);
+  let walletRefreshTick = 0;
+  setInterval(() => {
+    walletRefreshTick++;
+    if (!document.hidden && (recentlyActiveCheckout || walletRefreshTick % 3 === 0))
+      load().catch(error => message(error.message));
+  }, 5000);
+  setInterval(() => { if (!document.hidden && !lockDialog.open && $('#receive-modal').open) void refreshReceivingAsset(); }, 5000);
   document.addEventListener('visibilitychange', refreshActivity);
 });
 
@@ -432,44 +708,152 @@ pinForm.onsubmit = async event => {
   } catch (error) { pinStatus.textContent = error.message; }
   finally { button.disabled = false; }
 };
-let withdrawalQuote=null,withdrawalSubmitting=false, swapFunding;
+let withdrawalQuote=null,withdrawalSubmitting=false, swapFunding, sendDraftAsset='';
 const withdrawalMessage=text=>{$('#withdrawal-message').textContent=text;};
-function clearWithdrawalReview(){withdrawalQuote=null;$('#withdrawal-quote').hidden=true;}
+function clearWithdrawalReview(){
+ withdrawalQuote=null;
+ $('#withdrawal-quote').hidden=true;
+ const selected = Boolean($('#withdrawal-asset').value);
+ $('#withdrawal-form').hidden=!selected;
+ $('#send-asset-view').hidden=selected;
+ $('#withdrawal-back').hidden=!selected;
+ $('#view-transfers').hidden=selected;
+ $('#withdraw-modal-title').textContent='Send crypto';
+}
 function withdrawalEstimate(){
- const amount = $('#withdrawal-amount'), inUsd = $('#withdrawal-unit').value === 'usd';
+ const amount = $('#withdrawal-amount'), unit = $('#withdrawal-unit'), inUsd = unit.value === 'usd';
  const asset = lastWallet?.assets.find(value => value.id === $('#withdrawal-asset').value);
+ const symbol = asset?.symbol || 'Token';
+ $('#withdrawal-unit-symbol').textContent = inUsd ? 'USD' : symbol;
+ unit.setAttribute('aria-label', 'Switch amount to ' + (inUsd ? symbol : 'USD'));
  const price = asset?.price_usd, value = Number(amount.value);
- $('#withdrawal-amount-label').textContent = inUsd ? 'Amount in USD' : 'Amount the recipient receives';
+ $('#withdrawal-amount-label').textContent = inUsd ? 'Amount in USD' : 'Amount';
  if (inUsd) amount.pattern = '[0-9]{1,10}([.][0-9]{1,2})?';
  else amount.removeAttribute('pattern');
  const estimate = value > 0 && price > 0 ? (inUsd ? value / price : value * price) : NaN;
  const hint = Number.isFinite(estimate) ? (inUsd ? '≈ ' + FatropayAmount.label(String(estimate),{symbol:asset.symbol,price}) + ' ' + asset.symbol : '≈ ' + usd(estimate))
    : inUsd && !(price > 0) ? 'USD estimate unavailable. A current price is required to review.'
-   : 'Max uses your confirmed spendable balance after network fees.';
+   : 'Network fee shown before you send.';
  $('#withdrawal-value').textContent = hint;
 }
-for(const id of ['withdrawal-asset','withdrawal-destination','withdrawal-amount','withdrawal-unit'])$('#'+id).addEventListener('input',()=>{
+let recipientCheckTimer, recipientCheckKey;
+function validateWithdrawalRecipient(){
+ const field=$('#withdrawal-destination'), status=$('#withdrawal-address-status');
+ const destination=field.value.trim(), asset_id=$('#withdrawal-asset').value;
+ const key=JSON.stringify([asset_id,destination]);
+ if(key===recipientCheckKey)return;
+ recipientCheckKey=key;
+ clearTimeout(recipientCheckTimer);
+ field.setCustomValidity('');
+ field.removeAttribute('aria-invalid');
+ status.textContent='';
+ if(!destination||!asset_id||!$('#withdraw-modal').open){recipientCheckKey=undefined;return;}
+ recipientCheckTimer=setTimeout(async()=>{
+  try{
+   const response=await fetch('/api/v1/withdrawals/validate-recipient',{
+    method:'POST', headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+    body:JSON.stringify({asset_id,destination})
+   });
+   const body=await response.json();
+   if(recipientCheckKey!==key||!$('#withdraw-modal').open)return;
+   if(response.ok)status.textContent='Address format verified.';
+   else if(response.status===400){
+    const asset=lastWallet?.assets.find(candidate=>candidate.id===asset_id);
+    const error=body.error==='Use the recipient wallet address, not the token contract'
+     ? body.error
+     : asset ? 'This is not a valid '+asset.symbol+' address on '+asset.network_name+'.'
+     : 'Enter a valid address for the selected network.';
+    field.setCustomValidity(error);
+    field.setAttribute('aria-invalid','true');
+    status.textContent=error;
+   }
+  }catch{/* Transfer review still validates the recipient. */}
+ },450);
+}
+for(const id of ['withdrawal-destination','withdrawal-amount'])$('#'+id).addEventListener('input',()=>{
  if(!withdrawalSubmitting)clearWithdrawalReview();
- if(id==='withdrawal-unit') $('#withdrawal-amount').value='';
+ if(id!=='withdrawal-amount')validateWithdrawalRecipient();
  if(swapFunding) { swapFunding = undefined; $('#withdrawal-swap-order').hidden = true; }
  withdrawalEstimate();
 });
-$('#withdraw-modal').addEventListener('close',()=>{clearWithdrawalReview();swapFunding=undefined;$('#withdrawal-swap-order').hidden=true;});
-$('#withdrawal-cancel').onclick=()=>{if(!withdrawalSubmitting)clearWithdrawalReview();};
+$('#withdrawal-unit').onclick=event=>{
+ const unit=event.currentTarget, amount=$('#withdrawal-amount');
+ const asset=lastWallet?.assets.find(value=>value.id===$('#withdrawal-asset').value);
+ const toUsd=unit.value!=='usd', price=asset?.price_usd, current=Number(amount.value);
+ const converted=toUsd ? current*price : current/price;
+ const digits=toUsd ? 2 : (asset?.decimals ?? 8);
+ const formatted=current>0 && price>0 && Number.isFinite(converted)
+  ? new Intl.NumberFormat('en-US',{useGrouping:false, maximumFractionDigits:digits}).format(converted)
+  : '';
+ unit.value=toUsd?'usd':'token';
+ amount.value=Number(formatted)>0?formatted:'';
+ amount.dispatchEvent(new Event('input'));
+};
+$('#withdraw-modal').addEventListener('close',()=>{
+ clearTimeout(recipientCheckTimer);
+ recipientCheckKey=undefined;
+ clearWithdrawalReview();
+ swapFunding=undefined;
+ $('#withdrawal-swap-order').hidden=true;
+});
+$('#withdrawal-cancel').onclick=()=>{
+ if(withdrawalSubmitting)return;
+ clearWithdrawalReview();
+ withdrawalMessage('');
+ $('#withdrawal-review').focus();
+};
+$('#withdrawal-paste').onclick=async()=>{
+ try{
+  const text=(await navigator.clipboard.readText()).trim(), recipient=$('#withdrawal-destination');
+  if(!text || text.length>recipient.maxLength || /\s/.test(text))throw Error('Copy a wallet address before pasting.');
+  recipient.value=text;
+  recipient.dispatchEvent(new Event('input'));
+  withdrawalMessage('');
+  recipient.focus();
+ }catch(error){
+  withdrawalMessage(error.name==='Error'?error.message:'Paste the wallet address directly into the field.');
+ }
+};
 async function reviewWithdrawal(sendAll=false){
  if(withdrawalSubmitting||$('#withdrawal-review').disabled)return;
- if(sendAll&&(!$('#withdrawal-asset').reportValidity()||!$('#withdrawal-destination').reportValidity()))return;
+ if(!sendChoices(lastWallet || {assets:[]}).some(asset=>asset.id===$('#withdrawal-asset').value)){
+  withdrawalMessage('Choose an available token and network.');
+  return;
+ }
+ if(!$('#withdrawal-destination').reportValidity())return;
  clearWithdrawalReview();$('#withdrawal-review').disabled=true;$('#withdrawal-send-all').disabled=true;withdrawalMessage('Checking your balance and network fees…');
  try{
-  if (!await ensureTransactionPin()) return;
-  const asset_id=$('#withdrawal-asset').value,amount=$('#withdrawal-amount').value,destination=$('#withdrawal-destination').value,unit=$('#withdrawal-unit').value;
+  if (!await ensureTransactionPin() || !$('#withdraw-modal').open || $('#withdrawal-form').hidden) return;
+  const asset_id=$('#withdrawal-asset').value,amount=$('#withdrawal-amount').value,recipient=$('#withdrawal-destination').value,destination=recipient.trim(),unit=$('#withdrawal-unit').value;
   const value=sendAll?{send_all:true}:unit==='usd'?{usd_amount:amount}:{amount};
-  const quote=await api('/withdrawals/quote',{method:'POST',body:JSON.stringify({asset_id,destination,...value,funding_ticket:swapFunding?.funding_ticket})});
-  if(asset_id!==$('#withdrawal-asset').value||amount!==$('#withdrawal-amount').value||destination!==$('#withdrawal-destination').value||unit!==$('#withdrawal-unit').value){withdrawalMessage('Details changed. Review the updated withdrawal.');return;}
+  const source=$('#send-source').value;
+  const source_address=source==='legacy'?lastWallet.assets.find(asset=>asset.id===asset_id)?.legacy_wallet?.address:undefined;
+  if(source==='legacy'&&!source_address)throw Error('The previous wallet is unavailable.');
+  const quote=await api('/withdrawals/quote',{method:'POST',body:JSON.stringify({asset_id,destination,source_address,...value,funding_ticket:swapFunding?.funding_ticket})});
+  if(!$('#withdraw-modal').open)return;
+  if(asset_id!==$('#withdrawal-asset').value||amount!==$('#withdrawal-amount').value||recipient!==$('#withdrawal-destination').value||unit!==$('#withdrawal-unit').value||source!==$('#send-source').value){withdrawalMessage('Details changed. Review the updated withdrawal.');return;}
   if(sendAll){$('#withdrawal-unit').value='token';$('#withdrawal-amount').value=quote.amount;withdrawalEstimate();}
-  withdrawalQuote=quote;const list=$('#withdrawal-summary');list.replaceChildren();
-  for(const [label,value]of [['Recipient receives',quote.amount+' '+quote.currency],...(quote.usd_amount?[['Quoted USD value',usd(Number(quote.usd_amount))]]:[]),['Network',quote.network_name],['From your assigned wallet',quote.source],['To external wallet',quote.destination],['Maximum network fee',quote.maximum_network_fee+' '+quote.fee_currency],['Recipient account rent',quote.account_rent+' '+quote.fee_currency],['Maximum native-coin debit',quote.maximum_native_debit+' '+quote.fee_currency],['Quote expires',new Date(quote.expires_at).toLocaleTimeString()],...(quote.payout_contract?[['QIE payout contract',quote.payout_contract]]:[])])list.append(element('dt',label),element('dd',value));
-  $('#withdrawal-quote').hidden=false;withdrawalMessage('Review the address, amount and network fee.');
+  withdrawalQuote=quote;
+  $('#withdrawal-review-amount').textContent=quote.amount+' '+quote.currency;
+  const quoteDetails = [
+   ['Network',quote.network_name], ['To',quote.destination], ['From',quote.source],
+   ...(quote.usd_amount?[['Quoted USD value',usd(Number(quote.usd_amount))]]:[]),
+   ['Maximum network fee',quote.maximum_network_fee+' '+quote.fee_currency],
+   ...(Number(quote.account_rent)>0?[['Recipient account rent',quote.account_rent+' '+quote.fee_currency]]:[]),
+   ['Maximum native-coin debit',quote.maximum_native_debit+' '+quote.fee_currency],
+   ['Quote expires',new Date(quote.expires_at).toLocaleTimeString()],
+   ...(quote.payout_contract?[['QIE payout contract',quote.payout_contract]]:[])
+  ];
+  $('#withdrawal-summary').replaceChildren(...quoteDetails.map(([label,value])=>{
+   const row=element('div');
+   row.append(element('dt',label),element('dd',value));
+   return row;
+  }));
+  $('#withdrawal-form').hidden=true;
+  $('#view-transfers').hidden=true;
+  $('#withdrawal-quote').hidden=false;
+  $('#withdraw-modal-title').textContent='Review transfer';
+  withdrawalMessage('');
   $('#withdrawal-confirm').focus();
  }catch(error){withdrawalMessage(error.message);}finally{$('#withdrawal-review').disabled=false;$('#withdrawal-send-all').disabled=false;}
 }
@@ -484,11 +868,13 @@ $('#withdrawal-confirm-form').onsubmit=async event=>{
  }
  const quote=withdrawalQuote;
  withdrawalSubmitting=true;$('#withdrawal-send-all').disabled=true;$('#withdrawal-confirm').disabled=true;$('#withdrawal-cancel').disabled=true;$('#withdrawal-review').disabled=true;
- withdrawalMessage('Authorizing and submitting your transfer…');
+ withdrawalMessage('Authorize your transfer to continue.');
  let result;
  try{
   const submit = data => {
   if(swapFunding && Date.now() >= swapFunding.fund_by) throw Error('The exchange order expired. Cancel and get a new swap quote.');
+  $('#transaction-pin-prompt-status').textContent = 'Sending…';
+  withdrawalMessage('Sending…');
   return api('/withdrawals',{method:'POST',body:JSON.stringify({quote_id:quote.id,...data})});
  };
   result = await withTransactionPin('Authorize this transfer', pin => submit({pin}));
@@ -501,15 +887,17 @@ $('#withdrawal-confirm-form').onsubmit=async event=>{
  if(result.status==='broadcast'||result.status==='prepared') void watchTransfer(result.id);
  void Promise.allSettled([loadWithdrawals(),load()]);
 };
+let transferWatcher=0;
 async function watchTransfer(id){
- for(let attempt=0;attempt<8;attempt++){
-  await new Promise(resolve=>setTimeout(resolve,8000));
+ const watcher=++transferWatcher;
+ for(let attempt=0;attempt<20;attempt++){
+  await new Promise(resolve=>setTimeout(resolve,attempt<2?2000:attempt<6?4000:8000));
   const receipt=$('#transaction-receipt');
-  if(!receipt.open||receipt.dataset.transactionId!==id||lockDialog.open)return;
+  if(watcher!==transferWatcher||!receipt.open||receipt.dataset.transactionId!==id||lockDialog.open)return;
   if(document.hidden)continue;
   try{
    const transaction=await api('/withdrawals/'+encodeURIComponent(id)+'/refresh',{method:'POST',body:'{}'});
-   if(!receipt.open||receipt.dataset.transactionId!==id||lockDialog.open)return;
+   if(watcher!==transferWatcher||!receipt.open||receipt.dataset.transactionId!==id||lockDialog.open)return;
    openTransactionReceipt({...transaction,direction:'outgoing'});
    if(!['broadcast','prepared'].includes(transaction.status)){void loadWithdrawals().catch(()=>{});return;}
   }catch{}
@@ -522,11 +910,16 @@ function openTransactionReceipt(transaction) {
  $('#transaction-receipt').dataset.transactionId = transaction.id;
  $('#receipt-title').textContent = direction + ' receipt';
  const failed = transaction.status === 'failed';
+ const received = incoming && (confirmed || transaction.included === true);
+ const sent = !incoming && (confirmed ||
+  (transaction.status === 'broadcast' && transaction.confirmation_progress?.count > 0));
  const icon = $('#receipt-icon');
- icon.replaceChildren(FatropayIcon(confirmed ? 'check' : failed ? 'alert' : 'clock'));
- icon.dataset.state = confirmed ? 'confirmed' : failed ? 'failed' : 'pending';
+ const receiptIcon = received ? 'arrow-down-left' : sent ? 'arrow-up-right' : failed ? 'alert' : 'clock';
+ icon.replaceChildren(FatropayIcon(receiptIcon));
+ icon.dataset.state = received || sent ? 'confirmed' : failed ? 'failed' : 'pending';
  $('#receipt-amount').textContent = transaction.amount + ' ' + transaction.currency;
- $('#receipt-status').textContent = confirmed ? direction + ' successfully' : ({broadcast:'Submitted · Awaiting network confirmation',prepared:'Saved · Checking submission',review:'Needs review',failed:'Network rejected the transfer'})[transaction.status] || transaction.status.replaceAll('_',' ');
+ $('#receipt-status').textContent = sent ? 'Sent' : received ? 'Received'
+  : ({broadcast:'Sending',prepared:'Sending',review:'Needs review',failed:'Network rejected the transfer'})[transaction.status] || transaction.status.replaceAll('_',' ');
  const details = $('#receipt-details');
  details.replaceChildren();
  for (const [label, value] of [
@@ -572,7 +965,10 @@ async function renderTransactions(){
   const row = element('li', null, 'transaction-list-item');
   const button = element('button', null, 'transaction-row');
   button.type = 'button';
-  button.onclick = () => openTransactionReceipt(transaction);
+  button.onclick = () => {
+   openTransactionReceipt(transaction);
+   if (transaction.direction==='outgoing'&&['broadcast','prepared'].includes(transaction.status)) void watchTransfer(transaction.id);
+  };
   const icon = element('span', null, 'transaction-direction-icon');
   icon.dataset.direction = transaction.direction;
   icon.append(FatropayIcon(incoming ? 'arrow-down-left' : 'arrow-up-right'));
@@ -581,7 +977,7 @@ async function renderTransactions(){
    element('small', transaction.network_name + ' · ' + new Date(transaction.created_at).toLocaleDateString()));
   const amount = element('span', null, 'transaction-row-amount');
   amount.append(element('strong', tokenLabel(transaction.amount, transaction.currency, transaction.asset_id)),
-   element('small', transaction.status.replaceAll('_', ' ')));
+   element('small', transaction.included ? 'Received' : transaction.status.replaceAll('_', ' ')));
   button.append(icon, summary, amount, FatropayIcon('arrow-right'));
   row.append(button);
   if (!incoming && ['prepared','broadcast','review'].includes(transaction.status)) {
@@ -616,7 +1012,8 @@ function openWalletModal(id){
  const current=document.querySelector('dialog[open]');
  if(current?.id==='withdraw-modal'&&withdrawalSubmitting)return;
  current?.close();dialog.showModal();document.body.classList.add('modal-open');
- if(id==='withdraw-modal'){renderWithdrawalBalance();load().catch(error=>withdrawalMessage(error.message));}
+ if(id==='withdraw-modal') load().catch(error=>withdrawalMessage(error.message));
+ if(id==='payment-modal') void loadPaymentRegistry().catch(error=>message(error.message));
 }
 function openWalletSwap(asset) {
  openWalletModal('swap-modal');
@@ -627,13 +1024,12 @@ async function openInstantTransfer(draft) {
  if (!$('#withdraw-modal').open) return;
  await load();
  if (!$('#withdraw-modal').open) return;
- const asset = $('#withdrawal-asset');
- if (![...asset.options].some(option => option.value === draft.asset_id && !option.disabled))
+ if (!sendChoices(lastWallet).some(asset => asset.id === draft.asset_id))
   throw Error('The source wallet for this asset is unavailable.');
- clearWithdrawalReview();
+ selectSendAsset(draft.asset_id);
+ $('#send-source').value='main';
  swapFunding = undefined;
  $('#withdrawal-swap-order').hidden = true;
- asset.value = draft.asset_id;
  $('#withdrawal-destination').value = draft.destination;
  $('#withdrawal-unit').value = draft.unit;
  $('#withdrawal-amount').value = draft.amount;
@@ -646,11 +1042,11 @@ async function openSwapFunding(order) {
  if (!$('#withdraw-modal').open) return;
  await load();
  if (!$('#withdraw-modal').open) return;
- const asset = $('#withdrawal-asset');
- if (![...asset.options].some(option => option.value === order.asset_id && !option.disabled))
+ if (!sendChoices(lastWallet).some(asset => asset.id === order.asset_id))
    throw Error('Your source wallet is unavailable.');
+ selectSendAsset(order.asset_id);
+ $('#send-source').value='main';
  swapFunding = order;
- asset.value = order.asset_id;
  $('#withdrawal-destination').value = order.destination;
  $('#withdrawal-unit').value = 'token';
  $('#withdrawal-amount').value = order.amount;
@@ -663,55 +1059,75 @@ async function openSwapFunding(order) {
 }
 function openTokenTransfer(action, asset) {
  if (action === 'receive') {
-  receiveAssetId = asset.id;
-  receiveSymbol = asset.symbol;
-  openWalletModal('receive-modal');
-  renderReceive(lastWallet);
+  openReceive(asset);
  } else {
-  openWalletModal('withdraw-modal');
-  if (!$('#withdraw-modal').open) return;
-  const select = $('#withdrawal-asset');
-  select.value = asset.id;
-  select.dispatchEvent(new Event('input'));
-  renderWithdrawalBalance();
+  openSend(asset);
  }
 }
 const profileForm = $('#account-profile-form');
+const profileDetails = $('#account-profile-details');
+const profileEdit = $('#account-profile-edit');
 const profileSave = $('#account-profile-save');
+const profileCancel = $('#account-profile-cancel');
 const profileStatus = $('#account-profile-status');
-let profilePending = false;
+let accountProfile, profilePending = false;
+
+function showProfile() {
+ profileForm.hidden = true;
+ profileDetails.hidden = profileEdit.hidden = !accountProfile;
+ if (!accountProfile) return;
+ $('#account-profile-display-name').textContent = accountProfile.name;
+ $('#account-profile-display-username').textContent = accountProfile.username || 'Not set';
+ $('#account-profile-display-email').textContent = accountProfile.email;
+}
 
 $('#account-settings').addEventListener('click', async () => {
  if (profilePending) return;
- profilePending = profileSave.disabled = true;
- profileForm.reset();
+ profilePending = true;
+ showProfile();
  profileStatus.textContent = 'Loading account…';
  try {
-  const profile = await api('/account/profile');
-  $('#account-profile-name').value = profile.name;
-  $('#account-profile-username').value = profile.username || '';
-  $('#account-profile-email').value = profile.email;
-  $('#account-qie-settings').hidden = lastWallet?.testnet !== false;
-  renderLinkedQie(profile.qie_id);
-  $('#account-qie-status').textContent = profile.qie_id ? 'Linked as ' + profile.qie_id + '.' : '';
+  accountProfile = await api('/account/profile');
+  showProfile();
+  $('#account-qie-settings').hidden = !accountProfile.qie_id_available;
+  renderLinkedQie(accountProfile.qie_id);
+  $('#account-qie-status').textContent = accountProfile.qie_id ? 'Linked as ' + accountProfile.qie_id + '.' : '';
   profileStatus.textContent = '';
-  profileSave.disabled = false;
  } catch (error) { profileStatus.textContent = error.message; }
  finally { profilePending = false; }
 });
 
+profileEdit.onclick = () => {
+ if (profilePending || !accountProfile) return;
+ $('#account-profile-name').value = accountProfile.name;
+ $('#account-profile-username').value = accountProfile.username || '';
+ profileStatus.textContent = '';
+ profileDetails.hidden = profileEdit.hidden = true;
+ profileForm.hidden = false;
+ $('#account-profile-name').focus();
+};
+profileCancel.onclick = () => {
+ showProfile();
+ profileStatus.textContent = '';
+ profileEdit.focus();
+};
+
 profileForm.onsubmit = async event => {
  event.preventDefault();
- if (profilePending || profileSave.disabled) return;
- profilePending = profileSave.disabled = true;
+ if (profilePending || profileForm.hidden) return;
+ profilePending = profileSave.disabled = profileCancel.disabled = true;
  profileStatus.textContent = 'Saving…';
  try {
-  const profile = await api('/account/profile', {method:'PATCH',body:JSON.stringify({name:$('#account-profile-name').value,username:$('#account-profile-username').value})});
-  $('#account-profile-name').value = profile.name;
-  $('#wallet-title').textContent = profile.name;
+  accountProfile = await api('/account/profile', {
+   method:'PATCH',
+   body:JSON.stringify({name:$('#account-profile-name').value,username:$('#account-profile-username').value}),
+  });
+  $('#wallet-title').textContent = accountProfile.name;
+  showProfile();
+  if ($('#account-settings-modal').open) profileEdit.focus();
   profileStatus.textContent = 'Profile updated.';
  } catch (error) { profileStatus.textContent = error.message; }
- finally { profilePending = profileSave.disabled = false; }
+ finally { profilePending = profileSave.disabled = profileCancel.disabled = false; }
 };
 
 function renderLinkedQie(name) {
@@ -768,13 +1184,70 @@ async function changeQieConnection(unlink) {
 qieConnect.onclick = () => void changeQieConnection(false);
 qieDisconnect.onclick = () => void changeQieConnection(true);
 
+function openReceive(asset) {
+ walletAssetGroup.receive = '';
+ receiveAssetId = asset?.id || '';
+ receiveSymbol = asset?.symbol || null;
+ $('#receive-search').value = '';
+ $('#receive-message').textContent = '';
+ if (lastWallet) renderReceive(lastWallet);
+ openWalletModal('receive-modal');
+ if (lastWallet) renderReceive(lastWallet);
+ else load().catch(error => { $('#receive-assets-status').textContent = error.message; });
+ $('#receive-modal-title').focus();
+}
+function selectSendAsset(id) {
+ const field = $('#withdrawal-asset');
+ if (id && id !== sendDraftAsset) {
+  sendDraftAsset = id;
+  $('#withdrawal-destination').value = '';
+  $('#withdrawal-amount').value = '';
+  $('#withdrawal-unit').value = 'token';
+  $('#send-source').value = 'main';
+ }
+ field.value = id;
+ clearWithdrawalReview();
+ withdrawalMessage('');
+ renderWithdrawalBalance();
+ $('#withdraw-modal-title').focus();
+}
+function openSend(asset) {
+ walletAssetGroup.send = '';
+ $('#send-source').value='main';
+ const selected = asset && lastWallet && sendChoices(lastWallet).some(choice => choice.id === asset.id);
+ $('#send-search').value = '';
+ selectSendAsset(selected ? asset.id : '');
+ openWalletModal('withdraw-modal');
+ if (lastWallet && !selected) renderSendList(sendChoices(lastWallet));
+ $('#withdraw-modal-title').focus();
+}
+$('#send-search').oninput = () => { if (lastWallet) renderSendList(sendChoices(lastWallet)); };
+function showSendAssetList() {
+ if (withdrawalSubmitting) return;
+ const selected = $('#withdrawal-asset').value;
+ const previous = selected || walletAssetGroup.send;
+ if (!selected) walletAssetGroup.send = '';
+ if (swapFunding) {
+  $('#withdrawal-destination').value = '';
+  $('#withdrawal-amount').value = '';
+ }
+ swapFunding = undefined;
+ $('#withdrawal-swap-order').hidden = true;
+ selectSendAsset('');
+ if (lastWallet) renderSendList(sendChoices(lastWallet));
+ [...$('#send-assets').querySelectorAll('button')].find(button=>button.dataset.asset===previous)?.focus();
+}
+$('#send-change-asset').onclick = showSendAssetList;
+$('#withdrawal-back').onclick = () => {
+ if (withdrawalSubmitting) return;
+ if (withdrawalQuote) $('#withdrawal-cancel').click();
+ else showSendAssetList();
+};
 for (const trigger of document.querySelectorAll('[data-open-modal]')) trigger.addEventListener('click', () => {
  if(trigger.dataset.openModal === 'swap-modal') openWalletSwap();
+ else if(trigger.dataset.openModal === 'receive-modal') openReceive();
+ else if(trigger.dataset.openModal === 'withdraw-modal') openSend();
  else openWalletModal(trigger.dataset.openModal);
- if (trigger.dataset.openModal === 'receive-modal') {
-  receiveSymbol = null;
-  if (lastWallet) renderReceive(lastWallet);
- }
 });
 for(const dialog of document.querySelectorAll('dialog.wallet-modal:not(.pin-dialog)')){
  dialog.querySelector('[data-close-modal]')?.addEventListener('click',()=>closeWalletModal(dialog));
@@ -799,7 +1272,7 @@ $('#bitcoin-check-form').onsubmit=async event=>{
  try{
   const result=await api('/payments/'+encodeURIComponent(id)+'/bitcoin-check',{method:'POST',body:JSON.stringify({txid:$('#bitcoin-txid').value.trim()})});
   if(bitcoinPayment!==id)return;panel.replaceChildren();
-  if(result.received_btc!==undefined){panel.append(element('p',result.received_btc+' BTC sent to this address'),element('p',result.confirmations+' confirmations · '+result.required_confirmations+' required'),element('p','Recorded payment status: '+result.payment_status));}
+  if(result.received_btc!==undefined){panel.append(element('p',result.received_btc+' BTC sent to this address'),element('p',result.confirmations+' confirmations · '+result.required_confirmations+' required for settlement'),element('p','Recorded payment status: '+result.payment_status));}
   for(const check of result.checks){const row=element('p',null,check.ok?'':'token-error');row.append(FatropayIcon(check.ok?'check':'alert'),element('span',' '+check.stage.replaceAll('_',' ')+': '+(check.message||(check.ok?'Available':'Unavailable'))));panel.append(row);}
   const link=element('a','View transaction on mempool.space');link.href=result.transaction_url;link.target='_blank';link.rel='noopener noreferrer';panel.append(link);
   await load().catch(()=>{});
@@ -807,14 +1280,26 @@ $('#bitcoin-check-form').onsubmit=async event=>{
 };
 
 function renderWithdrawalBalance(){
- const asset=lastWallet?.assets.find(a=>a.id===$('#withdrawal-asset').value),panel=$('#withdrawal-balance');
+ const asset=lastWallet?.assets.find(a=>a.id===$('#withdrawal-asset').value);
+ const panel=$('#withdrawal-balance');
  $('#bitcoin-wallet-check').hidden=asset?.network!=='bitcoin';
- if(!asset){panel.textContent='Loading withdrawal balance…';return;}
- panel.replaceChildren(element('span','Total: '+(FatropayToken.hidden?'••••':asset.balance===null?'Unavailable':tokenLabel(asset.balance,asset.symbol,asset.id))),element('br'),element('span','Confirmed: '+(FatropayToken.hidden?'••••':asset.confirmed_balance===null?'Unavailable':tokenLabel(asset.confirmed_balance,asset.symbol,asset.id))),element('br'),element('span','Assigned wallet: '+(asset.address||'Unavailable')));
- if(['bitcoin','bitcoincash'].includes(asset.network))panel.append(element('br'),element('span',asset.confirmations_required+' confirmations required on incoming wallet transactions.'));
- if(asset.error)panel.append(element('br'),element('span',asset.error,'token-error'));
+ const logo = $('#send-token-logo');
+ logo.hidden = !asset?.logo;
+ if (asset?.logo && logo.getAttribute('src') !== asset.logo) logo.src = asset.logo;
+ $('#send-token-symbol').textContent = asset?.symbol || '';
+ $('#send-token-network').textContent = asset?.network_name || '';
+ $('#withdrawal-network-note').textContent=asset ? 'Use a recipient address on '+asset.network_name+'.' : '';
+ const source = $('#send-source'), legacy = asset?.legacy_wallet;
+ $('#send-source-options').hidden = !legacy || Boolean(swapFunding);
+ if (!legacy || swapFunding) source.value = 'main';
+ const wallet = source.value === 'legacy' ? legacy : asset;
+ $('#send-source-address').textContent = wallet?.address || '';
+ const available=wallet?.available_balance ?? wallet?.confirmed_balance;
+ panel.textContent=asset ? 'Available '+(FatropayToken.hidden?'••••':available==null?'—':tokenLabel(available,asset.symbol,asset.id)) : 'Loading balance…';
+ if(asset?.error)panel.append(element('span',' · '+asset.error,'token-error'));
+ validateWithdrawalRecipient();
+ withdrawalEstimate();
 }
-$('#withdrawal-asset').addEventListener('change',renderWithdrawalBalance);
 async function checkBitcoinWallet(){
  const panel=$('#bitcoin-wallet-status');$('#bitcoin-wallet-refresh').disabled=true;panel.replaceChildren(element('p','Checking the live withdrawal wallet…'));
  try{
@@ -824,5 +1309,10 @@ async function checkBitcoinWallet(){
   if(!result.outputs.length)panel.append(element('p','The provider currently reports no unspent outputs at this exact wallet address.'));
  }catch(error){panel.replaceChildren(element('p',error.message,'token-error'));}finally{$('#bitcoin-wallet-refresh').disabled=false;}
 }
+$('#send-source').onchange=()=>{
+ clearWithdrawalReview();
+ withdrawalMessage('');
+ renderWithdrawalBalance();
+};
 $('#bitcoin-wallet-check').onclick=()=>{openWalletModal('bitcoin-wallet-modal');void checkBitcoinWallet();};
 $('#bitcoin-wallet-refresh').onclick=()=>void checkBitcoinWallet();

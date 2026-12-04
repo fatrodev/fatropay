@@ -9,14 +9,18 @@ const assets=assetRegistry();
 
 for(const network of ['bitcoin','bitcoincash'])test(network+' withdrawal preserves the exact output, change and a valid mainnet signature',async()=>{
  const bitcoin=await sdkImport('bitcoinjs-lib'),cashModule=await sdkImport('@bitpay-labs/bitcore-lib-cash'),cash=cashModule.default||cashModule;
- let script;const calls=[];
+ let script;const depth=network==='bitcoin'?1:6,calls=[];
  const rpc={url:'https://'+(network==='bitcoin'?'bitcoin':'bitcoincash')+'-mainnet.g.alchemy.com/v2/test',get:async()=>[{txid:'11'.repeat(32),vout:0,value:'10000000',confirmations:6}],call:async(method,args)=>{
-  calls.push({method,args});if(method==='getblockchaininfo')return {chain:'main'};if(method==='gettxout')return {confirmations:6,value:0.1,scriptPubKey:{hex:script}};if(method==='estimatesmartfee')return {feerate:0.00001};throw Error(method);
+  calls.push({method,args});if(method==='getblockchaininfo')return {chain:'main'};if(method==='gettxout')return {confirmations:depth,value:0.1,scriptPubKey:{hex:script}};if(method==='getrawtransaction')return {confirmations:depth};if(method==='estimatesmartfee')return {feerate:0.00001};throw Error(method);
  }};
  const driver=utxoDriver({network,rpc}),owner=await driver.identity(),recipient=await driver.identity();
  script=network==='bitcoin'?Buffer.from(bitcoin.address.toOutputScript(owner.address)).toString('hex'):cash.Script.buildPublicKeyHashOut(owner.address).toHex();
  assert.equal(await driver.validateWithdrawalDestination(recipient.address),recipient.address);
- const options={wallet:owner,amount:1000000n,destination:recipient.address,asset:assets.find(a=>a.network===network)};
+ const options={wallet:owner,amount:1000000n,destination:recipient.address,asset:assets.find(a=>a.network===network),useLatest:network==='bitcoin'};
+ if(network==='bitcoin'){
+  await assert.rejects(driver.prepareWithdrawal({...options,useLatest:false}),{status:409});
+  assert.deepEqual(await driver.inspectWithdrawal('test'),{state:'pending',confirmation_progress:{count:1,required:6}});
+ }
  const quote=await driver.prepareWithdrawal(options);assert.equal(quote.raw,undefined);
  const maximum=await driver.prepareWithdrawal({...options,sendAll:true,amount:undefined});assert.equal(maximum.amount+maximum.networkFee,10000000n);assert.equal(maximum.raw,undefined);
  const allSigned=await driver.prepareWithdrawal({...options,amount:maximum.amount,secret:owner.secret});
@@ -29,6 +33,15 @@ for(const network of ['bitcoin','bitcoincash'])test(network+' withdrawal preserv
   assert.equal(tx.outs[0].value,1000000n);assert.equal(bitcoin.address.fromOutputScript(tx.outs[0].script),recipient.address);assert.equal(tx.outs[1].value+tx.outs[0].value+signed.networkFee,10000000n);
   const signature=bitcoin.script.signature.decode(tx.ins[0].witness[0]),hash=tx.hashForWitnessV0(0,bitcoin.payments.p2pkh({pubkey:key.publicKey}).output,10000000n,signature.hashType);
   assert.equal(ecc.verify(hash,key.publicKey,signature.signature),true);
+  const taprootKey=Buffer.from('79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798','hex');
+  const taproot=bitcoin.address.toBech32(taprootKey,1,'bc');
+  assert.equal(await driver.validateWithdrawalDestination(taproot),taproot);
+  assert.equal(await driver.validateWithdrawalDestination(taproot.toUpperCase()),taproot);
+  const toTaproot=await driver.prepareWithdrawal({...options,destination:taproot,secret:owner.secret});
+  const taprootOutput=bitcoin.Transaction.fromHex(toTaproot.raw).outs[0];
+  assert.equal(bitcoin.address.fromOutputScript(taprootOutput.script),taproot);
+  assert.equal(taprootOutput.value,1000000n);
+  await assert.rejects(()=>driver.validateWithdrawalDestination(bitcoin.address.toBech32(taprootKey,1,'tb')),/mainnet/);
   await assert.rejects(()=>driver.validateWithdrawalDestination('tb1qinvalid'),/mainnet/);
  }else{
   const tx=new cash.Transaction(signed.raw);assert.equal(tx.outputs[0].satoshis,1000000);assert.equal(tx.outputs[0].script.toHex(),cash.Script.fromAddress(recipient.address).toHex());assert.equal(BigInt(tx.outputs[0].satoshis+tx.outputs[1].satoshis)+signed.networkFee,10000000n);
@@ -114,8 +127,9 @@ test('Bitcoin Core withdrawal signs only assigned-wallet inputs and exact recipi
   if(method==='getnewaddress')return source.address;
   if(method==='getaddressinfo')return {ismine:true,scriptPubKey:Buffer.from(source.output).toString('hex')};
   if(method==='validateaddress'){try{return {isvalid:true,address:args[0],scriptPubKey:Buffer.from(bitcoin.address.toOutputScript(args[0])).toString('hex')};}catch{return {isvalid:false};}}
-  if(method==='listunspent')return [{txid:inputId,vout:0,address:source.address,amount:'0.1',confirmations:6,scriptPubKey:Buffer.from(source.output).toString('hex'),spendable:true,solvable:true,safe:true}];
-  if(method==='gettxout')return {confirmations:6,value:'0.1',scriptPubKey:{hex:Buffer.from(source.output).toString('hex')}};
+  if(method==='listunspent')return [{txid:inputId,vout:0,address:source.address,amount:'0.1',confirmations:1,scriptPubKey:Buffer.from(source.output).toString('hex'),spendable:true,solvable:true,safe:true}];
+  if(method==='gettransaction')return {confirmations:1};
+  if(method==='gettxout')return {confirmations:1,value:'0.1',scriptPubKey:{hex:Buffer.from(source.output).toString('hex')}};
   if(method==='estimatesmartfee')return {feerate:'0.00001'};
   if(method==='createrawtransaction'){const tx=new bitcoin.Transaction();for(const i of args[0])tx.addInput(Buffer.from(i.txid,'hex').reverse(),i.vout,i.sequence);for(const o of args[1]){const [address,amount]=Object.entries(o)[0];tx.addOutput(bitcoin.address.toOutputScript(address),BigInt(Math.round(Number(amount)*1e8)));}return tx.toHex();}
   if(method==='signrawtransactionwithwallet'){const tx=bitcoin.Transaction.fromHex(args[0]),psbt=new bitcoin.Psbt();for(const i of tx.ins)psbt.addInput({hash:i.hash,index:i.index,sequence:i.sequence,witnessUtxo:{script:source.output,value:10000000n}});for(const o of tx.outs)psbt.addOutput({script:o.script,value:o.value});psbt.signAllInputs(key);psbt.finalizeAllInputs();return {complete:true,hex:psbt.extractTransaction().toHex()};}
@@ -125,7 +139,11 @@ test('Bitcoin Core withdrawal signs only assigned-wallet inputs and exact recipi
  try{
   const service=await bitcoinService({db,provider,confirmations:3,feeBps:50,asset:assets.find(a=>a.id==='bitcoin:BTC')}),wallet=await service.accountWallet('m');
   assert.equal(await service.validateWithdrawalDestination(recipient),recipient);
-  const options={wallet,amount:1000000n,destination:recipient},quote=await service.prepareWithdrawal(options);assert.equal(quote.raw,undefined);
+  const options={wallet,amount:1000000n,destination:recipient,useLatest:true};
+  await assert.rejects(service.prepareWithdrawal({...options,useLatest:false}),{status:409});
+  assert.deepEqual(await service.balances(source.address),{latest:10000000n,confirmed:0n,available:10000000n});
+  assert.deepEqual(await service.inspectWithdrawal({tx_hash:'test'}),{state:'pending',confirmation_progress:{count:1,required:3}});
+  const quote=await service.prepareWithdrawal(options);assert.equal(quote.raw,undefined);
   const signed=await service.prepareWithdrawal({...options,secret:'bitcoin-core'}),tx=bitcoin.Transaction.fromHex(signed.raw);assert.equal(tx.outs[0].value,1000000n);assert.equal(bitcoin.address.fromOutputScript(tx.outs[0].script),recipient);assert.equal(tx.outs[0].value+tx.outs[1].value+signed.networkFee,10000000n);assert.equal(signed.meta.core,true);
 
   const maximum=await service.prepareWithdrawal({...options,amount:undefined,sendAll:true});assert.equal(maximum.amount+maximum.networkFee,10000000n);

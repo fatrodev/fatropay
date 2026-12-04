@@ -32,13 +32,13 @@ async function waitForReceipt(provider, hash, chain) {
     return null;
 }
 
-export async function quoteQieSwap(from,to,amount,pin) {
+export async function quoteQieSwap(from,to,amount) {
     const wallet = fatropayQieProvider();
     if (!wallet) throw Error('Open Fatropay in the QIE Wallet browser or use the QIE Wallet extension.');
     const [address] = await wallet.request({method:'eth_requestAccounts'});
     if (!address) throw Error('Connect a QIE wallet to continue.');
     await useQieMainnet(wallet);
-    const quote = await api('/qie-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address,pin})});
+    const quote = await api('/qie-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address})});
     return {...quote,wallet};
 }
 
@@ -88,9 +88,9 @@ async function connectEvm(token,connect) {
     return {wallet,address};
 }
 
-export async function quoteWalletSwap(from,to,amount,token,pin) {
+export async function quoteWalletSwap(from,to,amount,token) {
     const {wallet,address} = await connectEvm(token,true);
-    const quote = await api('/wallet-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address,pin})});
+    const quote = await api('/wallet-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address})});
     return {...quote,wallet};
 }
 

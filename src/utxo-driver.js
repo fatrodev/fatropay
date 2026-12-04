@@ -7,7 +7,11 @@ export function utxoDriver({network,rpc,confirmations=6,loadSdk=sdkImport,db}){
  const cash=network==='bitcoincash',host=cash?'bitcoincash-mainnet.g.alchemy.com':'bitcoin-mainnet.g.alchemy.com';
  let modules;
  async function sdk(){
-  if(!modules)modules=cash?loadSdk('@bitpay-labs/bitcore-lib-cash').then(m=>({cash:m.default||m})):Promise.all([loadSdk('bitcoinjs-lib'),loadSdk('ecpair'),loadSdk('tiny-secp256k1')]).then(([bitcoin,pairs,ecc])=>({bitcoin,pairs:pairs.ECPairFactory(ecc.default||ecc)}));
+  if(!modules)modules=cash?loadSdk('@bitpay-labs/bitcore-lib-cash').then(m=>({cash:m.default||m})):Promise.all([loadSdk('bitcoinjs-lib'),loadSdk('ecpair'),loadSdk('tiny-secp256k1')]).then(([bitcoin,pairs,ecc])=>{
+   const curve=ecc.default||ecc;
+   bitcoin.initEccLib(curve);
+   return {bitcoin,pairs:pairs.ECPairFactory(curve)};
+  });
   try{return await modules;}catch(e){modules=null;throw e;}
  }
  async function identity(){const s=await sdk();if(cash){const key=new s.cash.PrivateKey();return {address:key.toAddress().toCashAddress(),secret:key.toString()};}const key=s.pairs.makeRandom({rng:size=>randomBytes(size)});return {address:s.bitcoin.payments.p2wpkh({pubkey:key.publicKey}).address,secret:key.toWIF()};}
@@ -43,23 +47,26 @@ export function utxoDriver({network,rpc,confirmations=6,loadSdk=sdkImport,db}){
   }
   return verified;
  }
- const spendable=row=>row.confirmations>=confirmations&&(!row.coinbase||row.confirmations>=100);
- async function balances(address){const verified=await verifiedRows(address);return {latest:verified.reduce((sum,r)=>sum+r.value,0n),confirmed:verified.filter(spendable).reduce((sum,r)=>sum+r.value,0n)};}
+ const eligible=(row,minimum)=>row.confirmations>=minimum&&(!row.coinbase||row.confirmations>=100);
+ const spendable=row=>eligible(row,confirmations);
+ async function balances(address){const verified=await verifiedRows(address);return {latest:verified.reduce((sum,r)=>sum+r.value,0n),confirmed:verified.filter(spendable).reduce((sum,r)=>sum+r.value,0n),
+  [cash?'checkoutConfirmed':'available']:verified.filter(row=>eligible(row,1)).reduce((sum,r)=>sum+r.value,0n)};}
  async function confirmationDetails(address){
   const info=await ready(),verified=await verifiedRows(address);
   return {address,node_height:Number.isSafeInteger(info.blocks)?info.blocks:null,node_headers:Number.isSafeInteger(info.headers)?info.headers:null,node_syncing:info.initialblockdownload===true,required_confirmations:confirmations,balance:formatUnits(verified.reduce((sum,r)=>sum+r.value,0n),8),confirmed_balance:formatUnits(verified.filter(spendable).reduce((sum,r)=>sum+r.value,0n),8),outputs:verified.map(row=>({transaction_id:row.txid,vout:row.vout,amount:formatUnits(row.value,8),confirmations:row.confirmations,indexer_confirmations:row.indexer_confirmations,coinbase:row.coinbase,eligible:spendable(row),reason:spendable(row)?'Confirmed':row.coinbase&&row.confirmations<100?'Coinbase maturity requires 100 confirmations':`Awaiting ${confirmations} confirmations`}))};
  }
- async function prepare({p,destination,platformFee,secret}){
+ async function prepare({p,destination,platformFee,secret,firstBlock=false}){
+  const minimum=firstBlock?1:confirmations;
   const s=await sdk(),key=cash?s.cash.PrivateKey.fromWIF(secret):s.pairs.fromWIF(secret);
   const script=cash?Buffer.from(s.cash.Script.buildPublicKeyHashOut(key.toAddress()).toHex(),'hex'):Buffer.from(s.bitcoin.payments.p2wpkh({pubkey:key.publicKey}).output);
   const own=cash?key.toAddress().toCashAddress():s.bitcoin.payments.p2wpkh({pubkey:key.publicKey}).address;
   if(own!==p.address)throw failure(503,'Deposit key does not match its UTXO address');
-  const candidates=(await verifiedRows(p.address)).filter(spendable);
+  const candidates=(await verifiedRows(p.address)).filter(row=>eligible(row,minimum));
   if(candidates.length>100)throw failure(409,'Too many payment inputs; operator consolidation required');
   const list=[];
   for(const row of candidates){
    const actual=await rpc.call('gettxout',[row.txid,row.vout,true]);
-   if(!actual||actual.confirmations<confirmations||actual.scriptPubKey?.hex!==script.toString('hex')||btcSats(actual.value)!==row.value||(actual.coinbase&&actual.confirmations<100))throw failure(409,'Indexed payment output no longer matches the confirmed chain');
+   if(!actual||actual.confirmations<minimum||actual.scriptPubKey?.hex!==script.toString('hex')||btcSats(actual.value)!==row.value||(actual.coinbase&&actual.confirmations<100))throw failure(409,'Indexed payment output no longer matches the confirmed chain');
    list.push(row);
   }
   const total=list.reduce((sum,row)=>sum+row.value,0n);if(total<BigInt(p.amount))throw failure(409,'Payment has insufficient confirmed funds');
@@ -95,14 +102,15 @@ export function utxoDriver({network,rpc,confirmations=6,loadSdk=sdkImport,db}){
    return s.bitcoin.address.fromOutputScript(s.bitcoin.address.toOutputScript(destination));
   }catch{throw failure(400,`Enter a valid ${cash?'Bitcoin Cash CashAddr':'Bitcoin mainnet'} destination`);}
  }
- async function prepareWithdrawal({wallet,amount,destination,secret,sendAll=false}){
+ async function prepareWithdrawal({wallet,amount,destination,secret,sendAll=false,useLatest=false}){
+  const minimum=useLatest&&!cash?1:confirmations;
   await ready();const s=await sdk(),script=cash?Buffer.from(s.cash.Script.buildPublicKeyHashOut(wallet.address).toHex(),'hex'):Buffer.from(s.bitcoin.address.toOutputScript(wallet.address));
   const target=cash?Buffer.from(s.cash.Script.fromAddress(destination).toHex(),'hex'):Buffer.from(s.bitcoin.address.toOutputScript(destination));
   const list=[];
-  for(const row of (await verifiedRows(wallet.address)).filter(spendable)){
+  for(const row of (await verifiedRows(wallet.address)).filter(row=>eligible(row,minimum))){
    if(db&&await db.prepare('SELECT 1 FROM chain_utxo_inputs WHERE network=? AND txid=? AND vout=?').get(network,row.txid,row.vout))continue;
    const actual=await rpc.call('gettxout',[row.txid,row.vout,true]);
-   if(!actual||actual.confirmations<confirmations||actual.scriptPubKey?.hex!==script.toString('hex')||btcSats(actual.value)!==row.value||(actual.coinbase&&actual.confirmations<100))throw failure(409,'UTXO balance changed. Refresh the withdrawal quote.');
+   if(!actual||actual.confirmations<minimum||actual.scriptPubKey?.hex!==script.toString('hex')||btcSats(actual.value)!==row.value||(actual.coinbase&&actual.confirmations<100))throw failure(409,'UTXO balance changed. Refresh the withdrawal quote.');
    list.push(row);
   }
   if(list.length>100)throw failure(409,'Too many wallet inputs. Operator consolidation is required');
@@ -117,7 +125,7 @@ export function utxoDriver({network,rpc,confirmations=6,loadSdk=sdkImport,db}){
   if(amount<dust)throw failure(400,'Withdrawal amount is below the supported dust limit');
   let networkFee=fee2,change=total-amount-fee2;
   if(change<dust){change=0n;networkFee=total-amount;}
-  if(!list.length||networkFee<fee1||total<amount+networkFee||networkFee>1000000n||change<0n)throw failure(409,'Insufficient confirmed balance for this withdrawal and network fee');
+  if(!list.length||networkFee<fee1||total<amount+networkFee||networkFee>1000000n||change<0n)throw failure(409,'Insufficient available balance for this withdrawal and network fee');
   const meta={inputs:list.map(r=>({txid:r.txid,vout:r.vout})),destination,amount:amount.toString()};
   if(!secret)return {amount,networkFee,rentReserve:0n,meta};
   let raw,hash;
@@ -137,9 +145,14 @@ export function utxoDriver({network,rpc,confirmations=6,loadSdk=sdkImport,db}){
   }
   return {networkFee,rentReserve:0n,raw,hash,meta};
  }
- async function status(hash){
-  try{const tx=await rpc.call('getrawtransaction',[hash,true]);if(tx.confirmations>=confirmations)return 'success';if(tx.confirmations<0)return 'failed';return 'pending';}
-  catch(error){if(error.rpcCode===-5)return 'unknown';throw error;}
+ async function inspect(hash){
+  try{
+   const tx=await rpc.call('getrawtransaction',[hash,true]),count=tx.confirmations;
+   if(count<0)return {state:'failed'};
+   return {state:count>=confirmations?'success':'pending',
+    ...(!cash&&Number.isSafeInteger(count)&&count>0?{confirmation_progress:{count:Math.min(count,confirmations),required:confirmations}}:{})};
+  }catch(error){if(error.rpcCode===-5)return {state:'unknown'};throw error;}
  }
- return {identity,ready,balances,confirmationDetails,prepare,validateWithdrawalDestination,prepareWithdrawal,status,broadcast:raw=>rpc.call('sendrawtransaction',[raw])};
+ async function status(hash){return (await inspect(hash)).state;}
+ return {identity,ready,balances,confirmationDetails,prepare,validateWithdrawalDestination,prepareWithdrawal,status,...(!cash?{inspectWithdrawal:inspect}:{}),broadcast:raw=>rpc.call('sendrawtransaction',[raw])};
 }

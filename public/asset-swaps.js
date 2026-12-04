@@ -1,4 +1,4 @@
-import { quoteQieSwap, submitWalletSwap, qieSwapBalances, quoteWalletSwap, walletSwapBalance } from './qie-swaps.js?v=required-pin';
+import { quoteQieSwap, submitWalletSwap, qieSwapBalances, quoteWalletSwap, walletSwapBalance } from './qie-swaps.js?v=pin-after-quote';
 
 const get = name => document.getElementById('asset-swap-' + name);
 const form = get('form'), modal = document.getElementById('swap-modal'), status = get('status');
@@ -20,7 +20,7 @@ function clearReview() {
 
 function options(select, entries, selected = select.value) {
     select.replaceChildren(...entries.map(asset => {
-        const option = new Option(asset.symbol + ' · ' + asset.network_name, asset.id);
+        const option = TokenPicker.option(asset);
         option.disabled = !asset.available;
         return option;
     }));
@@ -65,7 +65,10 @@ async function updateBalances(connect = false) {
             if (connect) throw error;
         }
     } else {
-        amounts = [from,to].map(asset => lastWallet?.assets.find(entry => entry.id === asset.id)?.confirmed_balance);
+        amounts = [from,to].map(asset => {
+            const balance = lastWallet?.assets.find(entry => entry.id === asset.id);
+            return balance?.available_balance ?? balance?.confirmed_balance;
+        });
     }
     if (revision !== balanceVersion || !amounts) return;
     amounts.forEach((amount,index) => { panels[index].textContent = balanceText(amount,[from,to][index]); });
@@ -131,6 +134,7 @@ get('flip').onclick = () => {
     const from = get('from').value, to = get('to').value;
     if (!to) return;
     get('from').value = to;
+    TokenPicker.sync(get('from'));
     selectDestination(from);
     clearReview();
     updateRoute();
@@ -168,13 +172,12 @@ function getQuote(button,connected = false) {
         clearReview();
         const from = assetFor(get('from').value), to = assetFor(get('to').value), amount = get('amount').value;
         const route = connected ? walletRoute(from,to) : routeFor(from,to);
-        if (!route || !await ensureTransactionPin()) return;
+        if (!route) return;
         status.textContent = route === 'exchange' ? 'Checking live exchange availability…' : 'Connect your wallet to get a live quote…';
         const quote = route === 'exchange'
             ? await api('/asset-swaps/quote',{method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})})
-            : await withTransactionPin('Authorize a swap of ' + amount + ' ' + label(from) + ' to ' + label(to), pin =>
-                route === 'QIEDEX' ? quoteQieSwap(from.dexSymbol,to.dexSymbol,amount,pin)
-                    : quoteWalletSwap(from.id,to.id,amount,walletTokens[from.id],pin));
+            : route === 'QIEDEX' ? await quoteQieSwap(from.dexSymbol,to.dexSymbol,amount)
+                : await quoteWalletSwap(from.id,to.id,amount,walletTokens[from.id]);
         if (!quote) { status.textContent = ''; return; }
         if (request !== version || !modal.open || from.id !== get('from').value || to.id !== get('to').value || amount !== get('amount').value) return;
         const estimate = quote.estimated || quote.estimate;
@@ -210,9 +213,14 @@ orderButton.onclick = () => void run(async request => {
     if (!reviewed) return;
     if (Date.now() >= reviewed.expires_at) { clearReview(); throw Error('This quote expired. Get a fresh quote.'); }
     const quote = reviewed;
+    if (!await ensureTransactionPin() || request !== version || reviewed !== quote || !modal.open) return;
     if (quote.route !== 'exchange') {
+        const path = quote.route === 'QIEDEX' ? '/qie-swaps/authorize' : '/wallet-swaps/authorize';
+        const approved = await withTransactionPin('Authorize the reviewed swap', pin =>
+            api(path,{method:'POST',body:JSON.stringify({ticket:quote.ticket,pin})}));
+        if (!approved || request !== version || reviewed !== quote || !modal.open) return;
         status.textContent = 'Review the transaction in your wallet…';
-        const outcome = await submitWalletSwap(quote,(hash,approval) => {
+        const outcome = await submitWalletSwap({...quote,...approved},(hash,approval) => {
             if (request !== version) return;
             clearReview();
             get('explorer').href = (quote.explorer || 'https://mainnet.qie.digital/tx/') + hash;

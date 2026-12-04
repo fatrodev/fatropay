@@ -50,7 +50,7 @@ async function load() {
         if (!choices.length) throw Error('No tokens currently have an available exchange rate. Please retry.');
         const placeholder = new Option('Choose a token and network', '');
         placeholder.disabled = true;
-        select.replaceChildren(placeholder, ...choices.map(asset => new Option(asset.symbol + ' · ' + asset.network_name, asset.id)));
+        select.replaceChildren(placeholder, ...choices.map(asset => TokenPicker.option(asset)));
         select.value = lockedAsset || (choices.some(asset => asset.id === previous) ? previous : '');
         select.disabled = Boolean(lockedAsset);
         $('token-availability').hidden = Boolean(lockedAsset) || choices.length !== 1;

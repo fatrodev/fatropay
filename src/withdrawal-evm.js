@@ -12,8 +12,11 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
  async function validatePayout(asset,contract,destination){
   await validateQiePayout(await rpc(asset.network),contract,destination);
  }
- async function prepareWithdrawal({wallet,asset,amount,destination,secret,payout}){
-  const r=await rpc(asset.network),tag=Math.max(0,(await r.getBlockNumber())-confirmations+1);
+ async function spendingBlock(provider, useLatest){
+  return useLatest ? 'latest' : Math.max(0,(await provider.getBlockNumber())-confirmations+1);
+ }
+ async function prepareWithdrawal({wallet,asset,amount,destination,secret,payout,useLatest=false}){
+  const r=await rpc(asset.network),tag=await spendingBlock(r,useLatest);
   const [confirmed,pending]=await Promise.all([r.getBalance(wallet.address,tag),r.getBalance(wallet.address,'pending')]);
   let to=destination,data='0x',value=amount;
   if(payout){
@@ -29,7 +32,7 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
    if(Number(decimals)!==asset.decimals)throw failure(503,'Token precision does not match the registry');
    for(const blockTag of [tag,'pending']){
     const balance=erc20.decodeFunctionResult('balanceOf',await r.call({to:asset.contract,data:erc20.encodeFunctionData('balanceOf',[wallet.address]),blockTag}))[0];
-    if(balance<amount)throw failure(409,'Insufficient confirmed token balance');
+    if(balance<amount)throw failure(409,useLatest?'Insufficient available token balance':'Insufficient confirmed token balance');
    }
    to=asset.contract;value=0n;data=erc20.encodeFunctionData('transfer',[destination,amount]);
    const result=await r.call({from:wallet.address,to,data,value});
@@ -46,7 +49,10 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
   if(secret){
    const signer=new Wallet(secret);if(signer.address!==wallet.address)throw failure(503,'Withdrawal signing key does not match the account');
    let nonce=await r.getTransactionCount(wallet.address,'pending');
-   for(const row of await db.prepare('SELECT f.raw_tx FROM gas_fundings f JOIN payments p ON p.id=f.payment_id WHERE p.merchant_id=? AND p.network=?').all(wallet.merchant_id,asset.network))nonce=Math.max(nonce,Transaction.from(row.raw_tx).nonce+1);
+   for(const row of await db.prepare('SELECT f.raw_tx FROM gas_fundings f JOIN payments p ON p.id=f.payment_id WHERE p.merchant_id=? AND p.network=?').all(wallet.merchant_id,asset.network)){
+    const tx=Transaction.from(row.raw_tx);
+    if(tx.from===wallet.address)nonce=Math.max(nonce,tx.nonce+1);
+   }
    for(const row of await db.prepare('SELECT raw_tx FROM withdrawals WHERE merchant_id=? AND network=? AND source=?').all(wallet.merchant_id,asset.network,wallet.address))nonce=Math.max(nonce,Transaction.from(row.raw_tx).nonce+1);
    const raw=await signer.signTransaction({to,data,value,gasLimit:gas,gasPrice,nonce,chainId:asset.chain_id,type:0});
    return {...result,raw,hash:keccak256(raw),meta:{...result.meta,nonce}};
@@ -101,17 +107,17 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
   if(remaining<0n)throw failure(409,'Native balance accounting needs operator review');
   return remaining;
  }
- async function maximumWithdrawal({wallet,asset,destination,payout}){
-  const r=await rpc(asset.network),tag=Math.max(0,(await r.getBlockNumber())-confirmations+1);
+ async function maximumWithdrawal({wallet,asset,destination,payout,useLatest=false}){
+  const r=await rpc(asset.network),tag=await spendingBlock(r,useLatest);
   const read=async blockTag=>asset.contract?erc20.decodeFunctionResult('balanceOf',await r.call({to:asset.contract,data:erc20.encodeFunctionData('balanceOf',[wallet.address]),blockTag}))[0]:r.getBalance(wallet.address,blockTag);
   const [confirmed,pending]=await Promise.all([read(tag),read('pending')]),available=confirmed<pending?confirmed:pending;
-  if(available<=0n)throw failure(409,'No confirmed balance is available to send');
-  if(asset.contract)return {amount:available,...await prepareWithdrawal({wallet,asset,destination,amount:available})};
-  const first=await prepareWithdrawal({wallet,asset,destination,amount:1n,payout});
+  if(available<=0n)throw failure(409,useLatest?'No balance is available to send':'No confirmed balance is available to send');
+  if(asset.contract)return {amount:available,...await prepareWithdrawal({wallet,asset,destination,amount:available,useLatest})};
+  const first=await prepareWithdrawal({wallet,asset,destination,amount:1n,payout,useLatest});
   let amount=available-first.networkFee;
   for(let attempt=0;attempt<3;attempt++){
    if(amount<=0n)throw failure(409,'Confirmed balance cannot cover the network fee');
-   const prepared=await prepareWithdrawal({wallet,asset,destination,amount,payout}),maximum=available-prepared.networkFee;
+   const prepared=await prepareWithdrawal({wallet,asset,destination,amount,payout,useLatest}),maximum=available-prepared.networkFee;
    if(maximum===amount)return {amount,...prepared};amount=maximum;
   }
   throw failure(409,'Network fee changed while calculating Send all. Please retry.');
@@ -124,15 +130,18 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
   if(tx.hash!==w.tx_hash||tx.from!==w.source||tx.chainId!==BigInt(asset.chain_id)||tx.to!==(contract||asset.contract||w.destination)||tx.value!==(asset.contract?0n:amount)||tx.data!==data||!tx.gasPrice||tx.gasPrice*tx.gasLimit>BigInt(w.fee_units))throw failure(503,'Saved withdrawal failed integrity checks');
   return contract;
  }
- async function state(w,asset){
+ async function inspect(w,asset){
   const contract=checkSaved(w,asset);const r=await rpc(asset.network),receipt=await r.getTransactionReceipt(w.tx_hash);
-  if(!receipt)return (r.getTransaction&&await r.getTransaction(w.tx_hash))?'pending':'unknown';
-  if(!Number.isInteger(receipt.blockNumber)||(await r.getBlockNumber())-receipt.blockNumber+1<confirmations)return 'pending';
-  if(receipt.status!==1)return 'failed';
-  if(contract&&!hasQiePayoutReceipt(receipt.logs,w,contract))return 'review';
-  if(asset.contract&&!receipt.logs?.some(log=>{try{if(log.address.toLowerCase()!==asset.contract.toLowerCase())return false;const e=erc20.parseLog(log);return e?.name==='Transfer'&&e.args.from.toLowerCase()===w.source.toLowerCase()&&e.args.to.toLowerCase()===w.destination.toLowerCase()&&e.args.value===BigInt(w.amount_units);}catch{return false;}}))return 'review';
-  return 'success';
+  if(!receipt)return {state:(r.getTransaction&&await r.getTransaction(w.tx_hash))?'pending':'unknown'};
+  if(!Number.isInteger(receipt.blockNumber))return {state:'pending'};
+  const count=(await r.getBlockNumber())-receipt.blockNumber+1;
+  const ready=count>=confirmations;
+  if(receipt.status!==1)return {state:ready?'failed':'pending'};
+  if(contract&&!hasQiePayoutReceipt(receipt.logs,w,contract))return {state:ready?'review':'pending'};
+  if(asset.contract&&!receipt.logs?.some(log=>{try{if(log.address.toLowerCase()!==asset.contract.toLowerCase())return false;const e=erc20.parseLog(log);return e?.name==='Transfer'&&e.args.from.toLowerCase()===w.source.toLowerCase()&&e.args.to.toLowerCase()===w.destination.toLowerCase()&&e.args.value===BigInt(w.amount_units);}catch{return false;}}))return {state:ready?'review':'pending'};
+  return {state:ready?'success':'pending',...(count>0?{confirmation_progress:{count:Math.min(count,confirmations),required:confirmations}}:{})};
  }
+ async function state(w,asset){return (await inspect(w,asset)).state;}
  async function broadcast(w,asset){checkSaved(w,asset);const r=await rpc(asset.network);await r.broadcastTransaction(w.raw_tx);return w.tx_hash;}
- return {validateDestination,validatePayout,prepareWithdrawal,maximumWithdrawal,reconciliationGas,reconciliationRemainder,state,broadcast};
+ return {validateDestination,validatePayout,prepareWithdrawal,maximumWithdrawal,reconciliationGas,reconciliationRemainder,state,inspect,broadcast};
 }

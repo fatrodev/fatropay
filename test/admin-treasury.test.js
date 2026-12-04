@@ -147,7 +147,7 @@ test('admin token recovery funds gas, waits for finality, survives an uncertain 
     const s=await fixture({tokenDeposit:true,bsc:true});try{
         const p=await s.payment('underpaid-token');s.expire();
         s.tokenBalances.set(s.key(p.address),200000000000000000n);
-        const merchantWallet=await s.db.prepare("SELECT address FROM network_wallets WHERE merchant_id=? AND network='bsc'").get(s.merchant.id);
+        const merchantWallet=await s.db.prepare("SELECT address FROM account_wallets WHERE merchant_id=?").get(s.merchant.id);
         s.balances.set(s.key(merchantWallet.address),parseEther('0.01'));
         const path='/api/admin/payments/'+p.id+'/reconcile';s.loseBroadcast();
         let r=await s.request(path,s.token,'POST',{});

@@ -2,6 +2,7 @@ import { Interface, ZeroAddress, formatUnits, getAddress, toQuantity } from 'eth
 import { amountUnits } from './assets.js';
 import { failure } from './chain-utils.js';
 import { networks } from './networks.js';
+import { connectedSwapAuthorization } from './connected-swap-authorization.js';
 
 const classicRouter = getAddress('0x111111125421ca6dc452d289314280a0f8842a65');
 const native = getAddress('0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee');
@@ -33,8 +34,9 @@ const thorAsset = asset => {
 const bps = 100;
 const sameAddress = (a,b) => typeof a === 'string' && a.toLowerCase() === b?.toLowerCase();
 
-export function installWalletSwaps(app, {requireSession, authorizeTransaction, enabled, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now, fetcher = fetch}) {
+export function installWalletSwaps(app, {requireSession, authorizeTransaction, keys, enabled, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now, fetcher = fetch}) {
     const path = '/api/v1/wallet-swaps';
+    const review = connectedSwapAuthorization(app, { route:path, requireSession, authorizeTransaction, keys, now });
     const catalog = enabled ? assets.filter(asset => classicChains.has(asset.chain_id) || Object.hasOwn(thorAssets,asset.id)) : [];
 
     function providerFor(from,to) {
@@ -166,7 +168,6 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, e
     });
 
     app.post(path + '/quote',requireSession,async (req,res) => {
-        await authorizeTransaction(req);
         const from = catalog.find(asset => asset.id === req.body.from), to = catalog.find(asset => asset.id === req.body.to);
         const provider = from && to && providerFor(from,to);
         if (!provider) throw failure(409,'No connected wallet route is configured for this pair.');
@@ -175,10 +176,10 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, e
         if (!wallet || wallet === ZeroAddress) throw failure(400,'Connect a valid EVM wallet.');
         const amount = amountUnits(req.body.amount,from);
         const quote = provider === 'THORChain' ? await thorQuote(req,from,to,wallet,amount) : await classicQuote(from,to,wallet,amount);
-        res.set('Cache-Control','no-store').json({
+        res.set('Cache-Control','no-store').json(review(req, {
             ...quote, provider, chain_id:from.chain_id, cross_chain:provider === 'THORChain',
             explorer:networks[from.network].explorer.replace(/address\/$/,'tx/'),
             amount:formatUnits(amount,from.decimals), amount_units:String(amount), slippage_bps:bps
-        });
+        }));
     });
 }

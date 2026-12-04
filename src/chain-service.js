@@ -1,7 +1,7 @@
 import { assertDatabaseLease } from './workers.js';
 import { randomUUID } from 'node:crypto';
 import { formatUnits } from 'ethers';
-import { failure } from './chain-utils.js';
+import { checkoutFunds, failure } from './chain-utils.js';
 export async function chainService({ network, db, keys, driver, assetFor, feeBps }) {
     await db.initializeSqliteSchema(`CREATE TABLE IF NOT EXISTS chain_wallets(merchant_id TEXT NOT NULL,network TEXT NOT NULL,address TEXT NOT NULL UNIQUE,key_cipher TEXT NOT NULL,created_at TEXT NOT NULL,PRIMARY KEY(merchant_id,network));
   CREATE TABLE IF NOT EXISTS chain_operations(payment_id TEXT NOT NULL,stage TEXT NOT NULL,network TEXT NOT NULL,raw TEXT NOT NULL,hash TEXT NOT NULL,meta TEXT NOT NULL,PRIMARY KEY(payment_id,stage));
@@ -29,13 +29,14 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
     const accountSecret = wallet => keys.decrypt(wallet.key_cipher, `chain-account:${wallet.merchant_id}:${network.id}`);
     async function paymentIdentity(merchantId, id) { await accountWallet(merchantId); const identity = await driver.identity(); return { address: identity.address, cipher: keys.encrypt(identity.secret, `${merchantId}:${id}`) }; }
     async function balances(address, asset) { await driver.ready(); return driver.balances(address, asset); }
-    async function quote(p) {
+    async function quote(p, { firstBlock = false } = {}) {
         const asset = assetFor(p);
         await driver.ready();
         const b = await driver.balances(p.address, asset);
-        if (b.confirmed < BigInt(p.amount))
+        const funded = firstBlock ? checkoutFunds(network, b) : b.confirmed;
+        if (funded < BigInt(p.amount))
             throw failure(409, 'Payment has insufficient confirmed funds');
-        const account = await accountWallet(p.merchant_id), platformFee = b.confirmed * BigInt(feeBps) / 10000n;
+        const account = await accountWallet(p.merchant_id), platformFee = funded * BigInt(feeBps) / 10000n;
         const prepared = await driver.prepare({ p: { ...p, fee_bps: feeBps }, asset, b, destination: account.address, platformFee,
             secret: keys.decrypt(p.key_cipher, `${p.merchant_id}:${p.id}`), payerSecret: accountSecret(account) });
         return { asset, platformFee, gasTopup: 0n, ...prepared, destination: account.address };
@@ -49,12 +50,12 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
             throw failure(409, 'Chain transaction failed; operator reconciliation required');
         if (state === 'expired')
             throw failure(409, 'Signed transaction expired without a verifiable receipt; operator reconciliation required');
-        const returned = await driver.broadcast(op.raw);
+        const returned = await driver.broadcast(op.raw, op.meta);
         if (returned !== op.hash)
             throw failure(503, 'Chain returned an unexpected transaction identifier');
         return 'pending';
     }
-    async function sweep(p) {
+    async function sweep(p, options) {
         await driver.ready();
         let s = await db.prepare('SELECT * FROM sweeps WHERE payment_id=?').get(p.id);
         const destination = (await accountWallet(p.merchant_id)).address;
@@ -84,7 +85,7 @@ export async function chainService({ network, db, keys, driver, assetFor, feeBps
             if (state !== 'success')
                 throw failure(409, 'Network fee funding is awaiting confirmation; settlement will retry');
         }
-        const q = await quote(p);
+        const q = await quote(p, options);
         await assertDatabaseLease();
         if (q.funding) {
             const f = q.funding;

@@ -69,7 +69,7 @@ test('USDC precision, currency-aware idempotency, account isolation and true wal
         chain.confirmed.set(chain.key(m.wallet), 10000000n);
         chain.token.set(chain.key(p.body.address), 25123456n);
         const path = '/api/v1/payments/' + p.body.id;
-        assert.equal((await request(path, m.api_key)).body.status, 'confirming');
+        assert.equal((await request(path, m.api_key)).body.status, 'paid');
         chain.confirmed.set(chain.key(p.body.address), 25123456n);
         assert.equal((await request(path, m.api_key)).body.status, 'paid');
         const wallet = (await request('/api/v1/wallet', m.api_key)).body;
@@ -251,7 +251,7 @@ test('signup assigns a wallet without an external address and the dashboard serv
         const cookie = signup.headers['set-cookie'][0].split(';')[0];
         const dashboard = await request('/dashboard', '', 'GET', undefined, { cookie });
         assert.equal(dashboard.status, 200);
-        for (const id of ['assets', 'portfolio', 'wallet-address', 'wallet-network', 'copy-address', 'amount', 'reference', 'payment-result', 'rows'])
+        for (const id of ['assets', 'portfolio', 'wallet-address', 'receive-assets', 'receive-back', 'copy-address', 'amount', 'reference', 'payment-result', 'rows'])
             assert.ok(dashboard.body.includes('id="' + id + '"'));
         assert.ok(dashboard.body.includes('name="usd_amount"'));
         assert.ok(!dashboard.body.includes('id="currency"'));

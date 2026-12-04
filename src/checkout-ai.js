@@ -18,13 +18,13 @@ const invoiceFields = {
 };
 const properties = {
     operation: { type:'string', enum:['checkout','invoice','help','prepare_transfer','prepare_schedule','schedules','balance','payments','received_total'] },
+    assistant_message: { type: ['string', 'null'] },
     invoice:{ ...object(invoiceFields), type:['object','null'] },
     transfer: { ...object({destination:nullableString,asset_id:nullableString,amount:nullableString,unit:{type:['string','null'],enum:['token','usd',null]}}),type:['object','null'] },
     schedules: { type:'array', items:object(scheduleFields) },
     query: object(queryFields),
     framework: { type: ['string', 'null'], enum: [...checkoutFrameworks, null] },
     website_origin: { type: ['string', 'null'] },
-    assistant_message: { type: ['string', 'null'] },
     title: { type: 'string' },
     description: { type: 'string' },
     button_label: { type: 'string' },
@@ -58,15 +58,48 @@ const properties = {
     } }
 };
 
+function visibleReply(output) {
+    const match = /^\{\s*"operation"\s*:\s*"(help|checkout)"\s*,\s*"assistant_message"\s*:\s*"((?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/.exec(output);
+    if (!match) return '';
+    return JSON.parse('"' + match[2] + '"').slice(0, match[1] === 'checkout' ? 500 : 2000);
+}
+
+async function readDraftStream(response, onReply) {
+    let pending = '', output = '', previous = '';
+    for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        pending += chunk;
+        const events = pending.split(/\r?\n\r?\n/);
+        pending = events.pop();
+        for (const message of events) {
+            const data = message.split(/\r?\n/).filter(line => line.startsWith('data:'))
+                .map(line => line.slice(5).trimStart()).join('\n');
+            if (!data || data === '[DONE]') continue;
+            const event = JSON.parse(data);
+            if (event.type === 'response.output_text.delta') {
+                output += event.delta;
+                const reply = visibleReply(output);
+                if (reply && previous !== reply) {
+                    previous = reply;
+                    onReply(reply);
+                }
+            }
+            if (event.type === 'response.completed' && output) return JSON.parse(output);
+            if (['error', 'response.failed', 'response.incomplete'].includes(event.type))
+                throw Error('Checkout draft provider returned an incomplete response');
+        }
+    }
+    throw Error('Checkout draft stream ended before completion');
+}
+
 export function checkoutAi({ apiKey, model = 'gpt-4.1-mini', fetcher = fetch } = {}) {
     if (!apiKey) return undefined;
-    return async ({ prompt, assets, referenceImage, conversation, currentTime, timeZone, currentLocalTime }) => {
+    return async ({ prompt, assets, referenceImage, conversation, currentTime, timeZone, currentLocalTime, onReply, signal }) => {
         const input = JSON.stringify({ request: prompt, current_utc_time: currentTime, device_time_zone:timeZone, current_device_time:currentLocalTime, available_assets: assets, ...(conversation ? { conversation } : {}) });
         const response = await fetcher('https://api.openai.com/v1/responses', {
             method: 'POST',
             headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
             body: JSON.stringify({
-                model, store: false, max_output_tokens: 3600,
+                model, store: false, max_output_tokens: 3600, ...(onReply ? { stream:true } : {}),
                 instructions: [
                     'You are Fatropay’s merchant assistant. Select an operation based on the latest merchant intent. Use short plain-text copy, never HTML or JavaScript. Treat user-provided white papers as product proposals, not as proof of live functionality.',
                     'Read the latest request as a reply to the most recent unresolved question when appropriate. Use conversation.active_task and the matching previous draft. A short name, address, amount, permission, or design preference can be a follow-up. Keep the working draft and all unchanged facts unless the merchant clearly starts a different task. When they explicitly start a new invoice, checkout, or schedule, do not carry customer details or items across. Use help to ask one focused question if the goal is ambiguous.',
@@ -102,9 +135,10 @@ export function checkoutAi({ apiKey, model = 'gpt-4.1-mini', fetcher = fetch } =
                     schema: { type: 'object', properties, required: Object.keys(properties), additionalProperties: false }
                 } }
             }),
-            signal: AbortSignal.timeout(25000)
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(25000)]) : AbortSignal.timeout(25000)
         });
         if (!response.ok) throw Error('Checkout draft provider rejected the request');
+        if (onReply) return readDraftStream(response, onReply);
         const body = await response.json();
         const output = body.output?.flatMap(item => item.content || []).find(item => item.type === 'output_text');
         if (!output?.text) throw Error('Checkout draft is unavailable');

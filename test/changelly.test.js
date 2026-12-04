@@ -59,7 +59,9 @@ test('Changelly quotes, validates funding details, and tracks native QIE in both
     }
 
     const qieToEth = {from:'qie:QIEV3',to:'ethereum:ETH',amount:'1'};
-    await assert.rejects(call('quote',qieToEth,null),{status:403});
+    const unauthenticatedQuote = await call('quote',qieToEth,null);
+    assert.equal(unauthenticatedQuote.estimate,'2.5');
+    await assert.rejects(call('order',{ticket:unauthenticatedQuote.ticket},null),{status:403});
     for (const terms of [qieToEth,{from:qieToEth.to,to:qieToEth.from,amount:'1'}]) {
         const quote = await call('quote',terms);
         assert.equal(quote.provider,'Changelly');

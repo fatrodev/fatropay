@@ -89,13 +89,16 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             payment.settlement = { ...raw.settlement, network_fee_currency: net.native_symbol, status: type === 'settlement.submitted' ? 'broadcast' : raw.settlement.status };
         return { payment };
     }
-    async function capture() {
+    async function capture(paymentId) {
         await db.transaction(async () => {
-            await db.prepare(`INSERT OR IGNORE INTO webhook_signals(payment_id,merchant_id,type,occurred_at,endpoint_version,snapshot)
+            if (!paymentId) await db.prepare(`INSERT OR IGNORE INTO webhook_signals(payment_id,merchant_id,type,occurred_at,endpoint_version,snapshot)
     SELECT p.id,p.merchant_id,'payment.expired',fatropay_webhook_millis(p.expires_at),${endpointVersion('p', 'fatropay_webhook_millis(p.expires_at)')},${snapshot('p')}
     FROM payments p WHERE p.expires_at<=? AND p.status NOT IN ('paid','sweeping','swept','sweep_failed') AND (p.received_at IS NULL OR p.received_at>p.expires_at)
     AND NOT EXISTS(SELECT 1 FROM webhook_signals s WHERE s.payment_id=p.id AND s.type='payment.expired') LIMIT 100`).run(new Date(now()).toISOString());
-            for (const signal of await db.prepare('SELECT * FROM webhook_signals WHERE processed=0 ORDER BY id LIMIT 200' + (db.dialect === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '')).all()) {
+            const filter = paymentId ? ' AND payment_id=?' : '';
+            const signals = await db.prepare('SELECT * FROM webhook_signals WHERE processed=0' + filter +
+                ' ORDER BY id LIMIT 200' + (db.dialect === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '')).all(...(paymentId ? [paymentId] : []));
+            for (const signal of signals) {
                 const id = 'evt_' + randomUUID(), raw = JSON.parse(signal.snapshot), body = JSON.stringify({ id, type: signal.type, created_at: new Date(signal.occurred_at).toISOString(), livemode: true, api_version: '1', data: payload(signal.type, raw) });
                 await db.prepare('INSERT INTO webhook_events VALUES(?,?,?,?,?,?,?)').run(id, signal.merchant_id, signal.payment_id, signal.type, signal.occurred_at, body, signal.id);
                 const e = await endpoint(signal.merchant_id);
@@ -175,6 +178,13 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             await db.prepare('UPDATE webhook_deliveries SET status=?,next_attempt_at=?,lease_until=NULL,last_status=?,last_error=?,delivered_at=? WHERE id=?').run(error ? (delivery.attempts >= 8 ? 'failed' : 'retrying') : 'delivered', error ? now() + (delays[delivery.attempts - 1] || 0) : now(), status, error, error ? null : now(), id);
         })();
     }
+    async function deliverPaymentConfirmation(paymentId) {
+        await capture(paymentId);
+        const due = await db.prepare(`SELECT d.id FROM webhook_deliveries d JOIN webhook_events e ON e.id=d.event_id
+            WHERE e.payment_id=? AND e.type IN ('payment.confirmed','payment.late_confirmed')
+            AND d.status='pending' AND d.attempts=0 AND d.next_attempt_at<=?`).all(paymentId, now());
+        await Promise.all(due.map(({ id }) => deliver(id)));
+    }
     let running = false;
     async function tick() {
         if (running)
@@ -200,7 +210,7 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             throw fail(404, 'Webhook event not found');
         return { event: JSON.parse(event.payload), deliveries: await db.prepare('SELECT * FROM webhook_deliveries WHERE event_id=? AND merchant_id=? ORDER BY created_at').all(eventId, merchant), attempts: await db.prepare('SELECT a.* FROM webhook_attempts a JOIN webhook_deliveries d ON d.id=a.delivery_id WHERE d.event_id=? AND d.merchant_id=? ORDER BY a.started_at').all(eventId, merchant) };
     }
-    return { settings, configure, testEvent, replay, events, deliveries, detail, capture, tick };
+    return { settings, configure, testEvent, replay, events, deliveries, detail, capture, tick, deliverPaymentConfirmation };
 }
 export function installWebhookRoutes(app, { auth, webhooks }) {
     app.get('/api/v1/webhooks', auth, async (req, res) => res.json(await webhooks.settings(req.merchant.id)));

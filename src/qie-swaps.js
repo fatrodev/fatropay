@@ -1,6 +1,7 @@
 import { Interface, ZeroAddress, formatUnits, getAddress, toQuantity } from 'ethers';
 import { amountUnits } from './assets.js';
 import { failure } from './chain-utils.js';
+import { connectedSwapAuthorization } from './connected-swap-authorization.js';
 
 const router = getAddress('0x08cd2e72e156d8563b4351eb4065c262a9f553ef');
 const wrappedQie = getAddress('0x0087904d95bee9e5f24dc8852804b547981a9139');
@@ -20,11 +21,11 @@ const signatures = new Interface([
 ]);
 const positiveUnits = value => typeof value === 'string' && /^[1-9][0-9]{0,77}$/.test(value) && BigInt(value) < 2n**256n;
 
-export function installQieSwaps(app, { requireSession, authorizeTransaction, enabled, now, fetcher = fetch }) {
+export function installQieSwaps(app, { requireSession, authorizeTransaction, keys, enabled, now, fetcher = fetch }) {
     const route = '/api/v1/qie-swaps';
+    const review = connectedSwapAuthorization(app, { route, requireSession, authorizeTransaction, keys, now });
     app.get(route, requireSession, (req, res) => res.json({ enabled, tokens:enabled ? tokens : [] }));
     app.post(route + '/quote', requireSession, async (req, res) => {
-        await authorizeTransaction(req);
         if (!enabled) throw failure(404, 'Swaps are available on QIE Mainnet.');
         const from = tokens.find(token => token.symbol === req.body.from);
         const to = tokens.find(token => token.symbol === req.body.to);
@@ -69,12 +70,12 @@ export function installQieSwaps(app, { requireSession, authorizeTransaction, ena
             allowance:{to:from.address,data:signatures.encodeFunctionData('allowance',[wallet,router])},
             tx:{from:wallet,to:from.address,data:signatures.encodeFunctionData('approve',[router,amount])}
         } : null;
-        res.set('Cache-Control','no-store').json({
+        res.set('Cache-Control','no-store').json(review(req, {
             from:from.symbol, to:to.symbol, amount:formatUnits(amount,from.decimals),
             estimated:formatUnits(out,to.decimals), minimum:formatUnits(minimum,to.decimals),
             price_impact:quote.priceImpactPct, slippage_bps:slippageBps, expires_at:deadline * 1000,
             approval, amount_units:amount.toString(),
             tx:{from:wallet,to:router,data:signatures.encodeFunctionData(method,args),value:toQuantity(from.address ? 0n : amount)}
-        });
+        }));
     });
 }

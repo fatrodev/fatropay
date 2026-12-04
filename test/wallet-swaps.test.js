@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Interface, ZeroAddress } from 'ethers';
 import { assetRegistry } from '../src/assets.js';
 import { installWalletSwaps } from '../src/wallet-swaps.js';
+import { vault as credentialVault } from '../src/vault.js';
 
 const wallet = '0x3021c479f7f8c9f1d5c7d8523ba5e22c0bcb5430';
 const payout = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
@@ -18,12 +19,15 @@ const abi = new Interface([
 ]);
 
 function setup(fetcher) {
-    let get,post;
+    let get;
+    const posts = new Map();
     installWalletSwaps({
         get(_path,_auth,fn) { get = fn; },
-        post(_path,_auth,fn) { post = fn; }
+        post(path,_auth,fn) { posts.set(path, fn); }
     }, {
-        requireSession(){}, authorizeTransaction(){}, enabled:true, thorchainEnabled:true, oneInchApiKey:'test-key',
+        requireSession(){}, authorizeTransaction(req){
+            if (req.body.pin !== '482706') throw Object.assign(Error('Incorrect transaction PIN'),{status:403});
+        }, keys:credentialVault('ab'.repeat(32)), enabled:true, thorchainEnabled:true, oneInchApiKey:'test-key',
         assets:assetRegistry(), chainEnabled:() => true, now:() => now, fetcher,
         accountFor(id,network) {
             assert.equal(id,'merchant');
@@ -31,12 +35,16 @@ function setup(fetcher) {
             return {address:payout};
         }
     });
-    async function response(handler,body) {
+    async function response(handler,body,token_hash = 'current-session') {
         let result;
-        await handler({body,merchant:{id:'merchant'}},{set(){return this;},json(value){result = value;}});
+        await handler({body,session:{token_hash},merchant:{id:'merchant'}},{set(){return this;},json(value){result = value;}});
         return result;
     }
-    return {quote:body => response(post,{wallet,...body}), catalog:() => response(get)};
+    return {
+        quote:body => response(posts.get('/api/v1/wallet-swaps/quote'),{wallet,...body}),
+        authorize:(ticket,pin,session) => response(posts.get('/api/v1/wallet-swaps/authorize'),{ticket,pin},session),
+        catalog:() => response(get)
+    };
 }
 
 test('THORChain binds the deposit to the confirmed source router, merchant payout and wallet refund', async () => {
@@ -59,11 +67,16 @@ test('THORChain binds the deposit to the confirmed source router, merchant payou
     assert.ok(routes.some(route => route.from === 'ethereum:ETH' && route.to === 'bitcoin:BTC' && route.provider === 'THORChain'));
     const terms = {from:'ethereum:ETH',to:'bitcoin:BTC',amount:'1'};
     const quote = await app.quote(terms);
-    const [deposit,asset,amount,memo,expiry] = abi.decodeFunctionData('depositWithExpiry',quote.tx.data);
-    assert.equal(quote.tx.to.toLowerCase(),thorRouter);
+    assert.equal(quote.tx,undefined);
+    assert.equal(quote.approval,undefined);
+    await assert.rejects(app.authorize(quote.ticket),{status:403});
+    await assert.rejects(app.authorize(quote.ticket,'482706','different-session'),{status:409});
+    const prepared = await app.authorize(quote.ticket,'482706');
+    const [deposit,asset,amount,memo,expiry] = abi.decodeFunctionData('depositWithExpiry',prepared.tx.data);
+    assert.equal(prepared.tx.to.toLowerCase(),thorRouter);
     assert.equal(deposit.toLowerCase(),vault);
     assert.equal(asset,ZeroAddress);
-    assert.equal(BigInt(quote.tx.value),amount);
+    assert.equal(BigInt(prepared.tx.value),amount);
     assert.equal(amount,10n ** 18n);
     assert.equal(memo,liveQuote.memo);
     assert.equal(expiry,BigInt(now / 1000 + 180));
@@ -89,8 +102,9 @@ test('1inch validates the router, amount, payout and minimum before offering an 
     assert.equal(quote.provider,'1inch');
     assert.equal(quote.minimum,'0.99');
     assert.equal(quote.cross_chain,false);
-    assert.equal(quote.approval.tx.to.toLowerCase(),usdc);
-    assert.equal(BigInt('0x' + quote.approval.tx.data.slice(-64)),1000000n);
+    const prepared = await app.authorize(quote.ticket,'482706');
+    assert.equal(prepared.approval.tx.to.toLowerCase(),usdc);
+    assert.equal(BigInt('0x' + prepared.approval.tx.data.slice(-64)),1000000n);
     receiver = vault;
     await assert.rejects(app.quote(terms),{status:409});
 });
