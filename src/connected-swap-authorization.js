@@ -1,6 +1,6 @@
 import { failure } from './chain-utils.js';
 
-export function connectedSwapAuthorization(app, { route, requireSession, authorizeTransaction, keys, now }) {
+export function connectedSwapAuthorization(app, { route, requireSession, authorizeTransaction, keys, now, onAuthorize }) {
     const context = req => 'connected-swap:' + route + ':' + req.session.token_hash;
 
     app.post(route + '/authorize', requireSession, async (req, res) => {
@@ -15,11 +15,11 @@ export function connectedSwapAuthorization(app, { route, requireSession, authori
         }
         await authorizeTransaction(req);
         if (prepared.expires_at <= now()) throw failure(409, 'This swap quote expired. Get a fresh quote.');
-        res.set('Cache-Control', 'no-store').json(prepared);
+        res.set('Cache-Control', 'no-store').json(onAuthorize ? onAuthorize(req,prepared) : prepared);
     });
 
-    return (req, { approval, tx, ...quote }) => ({
+    return (req, { approval, tx, order, ...quote }) => ({
         ...quote,
-        ticket: keys.encrypt(JSON.stringify({ approval, tx, expires_at:quote.expires_at }), context(req))
+        ticket: keys.encrypt(JSON.stringify({ approval, tx, order, expires_at:quote.expires_at }), context(req))
     });
 }

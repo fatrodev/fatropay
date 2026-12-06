@@ -48,9 +48,14 @@ export async function submitWalletSwap(quote,onBroadcast) {
     if (BigInt(await wallet.request({method:'eth_chainId'})) !== BigInt(expectedChain))
         throw Error('Switch your wallet back to the source network and get a new quote.');
     const [address] = await wallet.request({method:'eth_accounts'});
-    if (address?.toLowerCase() !== quote.tx.from.toLowerCase()) throw Error('Your connected wallet changed. Get a new quote.');
+    if (address?.toLowerCase() !== (quote.wallet_address || quote.tx.from).toLowerCase()) throw Error('Your connected wallet changed. Get a new quote.');
     const approval = await needsApproval(wallet,quote);
     if (Date.now() >= quote.expires_at) throw Error('That quote expired. Get a fresh quote.');
+    if (!approval && quote.signing) {
+        const signature = await wallet.request({method:'eth_signTypedData_v4',params:[address,JSON.stringify(quote.signing)]});
+        const order = await api('/wallet-swaps/submit-cow',{method:'POST',body:JSON.stringify({submission:quote.submission,signature})});
+        return {order};
+    }
     const hash = await wallet.request({method:'eth_sendTransaction',params:[approval ? quote.approval.tx : quote.tx]});
     if (typeof hash !== 'string' || !/^0x[0-9a-f]{64}$/i.test(hash))
         throw Error('The wallet did not return a valid transaction hash. Check your wallet activity.');
@@ -90,6 +95,15 @@ async function connectEvm(token,connect) {
 
 export async function quoteWalletSwap(from,to,amount,token) {
     const {wallet,address} = await connectEvm(token,true);
+    const [balance] = await readBalances(wallet,address,[token]);
+    if (/^\d+(?:\.\d+)?$/.test(amount) && amount.length <= 100) {
+        const units = value => {
+            const [whole,fraction = ''] = value.split('.');
+            return BigInt(whole + fraction.padEnd(token.decimals,'0').slice(0,token.decimals));
+        };
+        if (units(amount) > units(balance))
+            throw Error('Your connected wallet has ' + balance + ' available on the selected network. Enter a smaller amount or connect a funded wallet.');
+    }
     const quote = await api('/wallet-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address})});
     return {...quote,wallet};
 }

@@ -15,10 +15,10 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
  async function spendingBlock(provider, useLatest){
   return useLatest ? 'latest' : Math.max(0,(await provider.getBlockNumber())-confirmations+1);
  }
- async function prepareWithdrawal({wallet,asset,amount,destination,secret,payout,useLatest=false}){
+ async function prepareWithdrawal({wallet,asset,amount,destination,secret,payout,swap,useLatest=false}){
   const r=await rpc(asset.network),tag=await spendingBlock(r,useLatest);
   const [confirmed,pending]=await Promise.all([r.getBalance(wallet.address,tag),r.getBalance(wallet.address,'pending')]);
-  let to=destination,data='0x',value=amount;
+  let to=destination,data=swap?.data || '0x',value=amount;
   if(payout){
    if(!isNativeQie(asset))throw failure(503,'QIE payout requires a native QIE asset');
    await validateQiePayout(r,payout.contract,destination);
@@ -45,7 +45,7 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
   if(gas<21000n||gas>500000n)throw failure(409,'Transfer exceeds the supported gas budget');
   const networkFee=gas*gasPrice,required=value+networkFee;
   if(confirmed<required||pending<required)throw failure(409,`Insufficient ${networks[asset.network].native_symbol} for the amount and maximum network fee`);
-  const result={networkFee,rentReserve:0n,meta:{gas:gas.toString(),gasPrice:gasPrice.toString(),...(payout?{payout_contract:payout.contract}:{})}};
+  const result={networkFee,rentReserve:0n,meta:{gas:gas.toString(),gasPrice:gasPrice.toString(),...(payout?{payout_contract:payout.contract}:{}),...(swap?{swap_data_hash:keccak256(data)}:{})}};
   if(secret){
    const signer=new Wallet(secret);if(signer.address!==wallet.address)throw failure(503,'Withdrawal signing key does not match the account');
    let nonce=await r.getTransactionCount(wallet.address,'pending');
@@ -124,10 +124,12 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
  }
  function checkSaved(w,asset){
   const tx=Transaction.from(w.raw_tx),amount=BigInt(w.amount_units);
-  const contract=JSON.parse(w.meta).payout_contract;
+  const {payout_contract:contract,swap_data_hash}=JSON.parse(w.meta);
   if(contract&&(!isNativeQie(asset)||!/^(?:scheduled:|wq_)/.test(w.quote_id)))throw failure(503,'Saved payout has an invalid route');
   const data=contract?payoutData(w.quote_id,w.destination):asset.contract?erc20.encodeFunctionData('transfer',[w.destination,amount]):'0x';
-  if(tx.hash!==w.tx_hash||tx.from!==w.source||tx.chainId!==BigInt(asset.chain_id)||tx.to!==(contract||asset.contract||w.destination)||tx.value!==(asset.contract?0n:amount)||tx.data!==data||!tx.gasPrice||tx.gasPrice*tx.gasLimit>BigInt(w.fee_units))throw failure(503,'Saved withdrawal failed integrity checks');
+  if(swap_data_hash && (contract || asset.contract || tx.data==='0x' || keccak256(tx.data)!==swap_data_hash))
+   throw failure(503,'Saved swap failed integrity checks');
+  if(tx.hash!==w.tx_hash||tx.from!==w.source||tx.chainId!==BigInt(asset.chain_id)||tx.to!==(contract||asset.contract||w.destination)||tx.value!==(asset.contract?0n:amount)||(!swap_data_hash&&tx.data!==data)||!tx.gasPrice||tx.gasPrice*tx.gasLimit>BigInt(w.fee_units))throw failure(503,'Saved withdrawal failed integrity checks');
   return contract;
  }
  async function inspect(w,asset){

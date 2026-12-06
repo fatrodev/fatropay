@@ -1089,7 +1089,7 @@ async function openSwapFunding(order) {
  $('#withdrawal-unit').value = 'token';
  $('#withdrawal-amount').value = order.amount;
  $('#withdrawal-swap-order').textContent = 'Funding ' + (order.provider || 'exchange') + ' order ' + order.id + '. ' +
-   'The exchange pays ' + order.estimated + ' ' + order.symbol + ' to your Fatropay address once processed. Review and authorize by ' + new Date(order.fund_by).toLocaleTimeString() + '.';
+   (order.floating ? 'Estimated payout is ' : 'The exchange pays ') + order.estimated + ' ' + order.symbol + ' to your Fatropay address once processed. Review and authorize by ' + new Date(order.fund_by).toLocaleTimeString() + '.';
  $('#withdrawal-swap-order').hidden = false;
  withdrawalEstimate();
  renderWithdrawalBalance();
@@ -1114,6 +1114,11 @@ function showProfile() {
  profileForm.hidden = true;
  profileDetails.hidden = profileEdit.hidden = !accountProfile;
  if (!accountProfile) return;
+ const personal = accountProfile.account_type === 'personal';
+ const nameLabel = personal ? 'Full name' : 'Business name';
+ $('#account-profile-name-heading').textContent = nameLabel;
+ $('#account-profile-name-label').textContent = nameLabel;
+ $('#account-profile-name').autocomplete = personal ? 'name' : 'organization';
  $('#account-profile-display-name').textContent = accountProfile.name;
  $('#account-profile-display-username').textContent = accountProfile.username || 'Not set';
  $('#account-profile-display-email').textContent = accountProfile.email;

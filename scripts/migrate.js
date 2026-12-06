@@ -75,6 +75,11 @@ try{
   await client.query(readFileSync(new URL('../supabase/migrations/202611280002_qie_id_auth.sql',import.meta.url),'utf8'));
   console.log('QIE ID sign-in schema installed.');
  }
+ const accountTypeSchema=await client.query("SELECT to_regclass('fatropay.account_types') AS name");
+ if(!accountTypeSchema.rows[0].name){
+  await client.query(readFileSync(new URL('../supabase/migrations/202612050001_account_types.sql',import.meta.url),'utf8'));
+  console.log('Personal and business account types installed.');
+ }
  const pinSchema=await client.query("SELECT to_regclass('fatropay.transaction_pins') AS pins, to_regclass('fatropay.session_activity') AS activity");
  if(!pinSchema.rows[0].pins||!pinSchema.rows[0].activity){
   await client.query(readFileSync(new URL('../supabase/migrations/202611280003_transaction_pin.sql',import.meta.url),'utf8'));

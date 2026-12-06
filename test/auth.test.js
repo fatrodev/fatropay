@@ -56,11 +56,11 @@ test('registration, login, session protection, API key rotation and logout', asy
         assert.equal((await request('/api/v1/merchant', { cookie })).body.name, account.name);
         const profilePath = '/api/v1/account/profile';
         assert.equal((await request(profilePath)).status, 401);
-        assert.deepEqual((await request(profilePath, {cookie})).body, {name:account.name, username:null, email:'store@example.com', qie_id:null, qie_id_available:true, two_factor_enabled:false});
+        assert.deepEqual((await request(profilePath, {cookie})).body, {name:account.name, username:null, account_type:'business', email:'store@example.com', qie_id:null, qie_id_available:true, two_factor_enabled:false});
         assert.equal((await request(profilePath, {method:'PATCH', cookie, body:{name:'Invalid request'}})).status, 403);
         assert.equal((await request(profilePath, {method:'PATCH', cookie, csrf, body:{name:'   '}})).status, 400);
         const renamed = await request(profilePath, {method:'PATCH', cookie, csrf, body:{name:'  New store  ',username:'New.Store'}});
-        assert.deepEqual(renamed.body, {name:'New store', username:'new.store', email:'store@example.com'});
+        assert.deepEqual(renamed.body, {name:'New store', username:'new.store', account_type:'business', email:'store@example.com'});
         assert.equal((await request('/api/v1/merchant', {cookie})).body.name, 'New store');
         assert.equal((await request('/api/v1/payments', { method: 'POST', cookie, body: { amount: '0.01' }, headers: { 'idempotency-key': 'no-csrf' } })).status, 403);
         const payment = await request('/api/v1/payments', { method: 'POST', cookie, csrf, body: { amount: '0.01', reference: 'order' }, headers: { 'idempotency-key': 'order' } });
@@ -188,5 +188,24 @@ test('QIE wallet sign-in finds the linked ID and a PIN-authorized link grant is 
         assert.equal((await post('qie/login',{qie_proof:{nonce:automatic.body.nonce,signature:signed}})).status,200);
         assert.equal((await settings('qie-id',{pin:'482706'},'DELETE')).status,200);
         assert.equal((await settings('qie-id',{grant:authorization.body.grant,qie_proof:await proof('link',replacement)})).status,403);
+    } finally { await db.close(); }
+});
+
+test('signup validates and saves personal and business account types', async () => {
+    const { app, db } = await createApp(config);
+    const request = client(app);
+    try {
+        const base = { email:'personal@example.com', password:'a strong unique password', name:'Alex Taylor' };
+        const register = body => request('/api/auth/register', { method:'POST', body });
+        assert.equal((await register({ ...base, account_type:'unknown' })).status, 400);
+        assert.match((await register({ ...base, account_type:'personal', name:'' })).body.error, /full name/);
+        for (const account_type of ['personal', 'business']) {
+            const name = account_type === 'personal' ? base.name : 'Taylor Store';
+            const result = await register({ ...base, email:account_type + '@example.com', account_type, name });
+            assert.equal(result.status, 201);
+            const profile = await request('/api/v1/account/profile', { cookie:result.cookie });
+            assert.equal(profile.body.account_type, account_type);
+            assert.equal(profile.body.name, name);
+        }
     } finally { await db.close(); }
 });

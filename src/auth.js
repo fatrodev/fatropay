@@ -17,6 +17,7 @@ const validPin = pin => typeof pin === 'string' && /^[0-9]{6}$/.test(pin);
 const validPassword = password => typeof password === 'string' && password.length >= 12 && Buffer.byteLength(password) <= 256;
 export async function installAuth(app, db, { secureCookies = false, wallets, sendAccountEmail, requireEmailVerification, twoFactor, alerts, now = Date.now, activeNetworks = evmNetworks, primaryNetwork = 'ethereum', openRegistration = true, qieIdResolver, pinKey, cookieName = 'fatropay_session', keyPrefix = 'fp_live_' }) {
     await db.initializeSqliteSchema(`CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,merchant_id TEXT NOT NULL UNIQUE,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,salt TEXT NOT NULL,created_at TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS account_types(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, account_type TEXT NOT NULL CHECK (account_type IN ('personal', 'business')));
  CREATE TABLE IF NOT EXISTS account_usernames(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, username TEXT NOT NULL UNIQUE);
  CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,csrf TEXT NOT NULL,expires_at INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS transaction_pins(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,pin_hash TEXT NOT NULL,salt TEXT NOT NULL);
@@ -83,6 +84,7 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
             throw error(400, 'Use 3 to 30 letters, numbers, periods, underscores or hyphens for the username');
         return value.toLowerCase();
     };
+    const accountTypeFor = async userId => (await db.prepare('SELECT account_type FROM account_types WHERE user_id=?').get(userId))?.account_type ?? 'business';
     const usernameFor = async userId => (await db.prepare('SELECT username FROM account_usernames WHERE user_id=?').get(userId))?.username ?? null;
     const saveUsername = (userId, username) => username
         ? db.prepare('INSERT INTO account_usernames(user_id,username) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET username=excluded.username').run(userId, username)
@@ -111,14 +113,16 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
     });
     app.post('/api/auth/register', async (req, res) => {
         if (!openRegistration) throw error(403, 'Registration is closed for this Fatropay deployment.');
-        const email = emailOf(req.body.email), { password, name } = req.body;
+        const email = emailOf(req.body.email), { password, name, account_type = 'business' } = req.body;
+        if (!['personal', 'business'].includes(account_type))
+            throw error(400, 'Choose a personal or business account');
         const username = usernameOf(req.body.username);
         if (!validEmail(email))
             throw error(400, 'Enter a valid email address');
         if (!validPassword(password))
             throw error(400, 'Use a password of at least 12 characters (maximum 256 bytes)');
-        if (typeof name !== 'string' || !name.trim() || name.length > 100)
-            throw error(400, 'Enter a business name (maximum 100 characters)');
+        if (typeof name !== 'string' || !name.trim() || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name))
+            throw error(400, account_type === 'personal' ? 'Enter your full name (maximum 100 characters)' : 'Enter a business name (maximum 100 characters)');
         if (requireEmailVerification && !sendAccountEmail)
             throw error(503, 'Email verification is temporarily unavailable');
         let wallet = null;
@@ -138,6 +142,8 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
             await db.transaction(async () => {
                 await db.prepare('INSERT INTO merchants VALUES(?,?,?,?)').run(merchantId, name.trim(), wallet, digest(apiKey));
                 await db.prepare('INSERT INTO users VALUES(?,?,?,?,?,?)').run(userId, merchantId, email, encoded, salt, new Date().toISOString());
+                if (req.body.account_type !== undefined)
+                    await db.prepare('INSERT INTO account_types(user_id,account_type) VALUES(?,?)').run(userId, account_type);
                 if (username) await saveUsername(userId, username);
                 if (proof) {
                     await proof.consume();
@@ -320,14 +326,15 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
     const sandbox = activeNetworks.find(network => network.id === primaryNetwork && network.testnet);
     app.get('/api/v1/account/profile', requireSession, async (req, res) => {
         const username = await usernameFor(req.session.user_id);
-        const [qie_id, two_factor_enabled] = await Promise.all([qie.nameFor(req.session.user_id), twoFactor?.enabled(req.session.user_id)]);
-        res.set('Cache-Control', 'no-store').json({ name:req.merchant.name, username, email:req.session.email, qie_id, qie_id_available:!sandbox, two_factor_enabled:!!two_factor_enabled });
+        const [qie_id, two_factor_enabled, account_type] = await Promise.all([qie.nameFor(req.session.user_id), twoFactor?.enabled(req.session.user_id), accountTypeFor(req.session.user_id)]);
+        res.set('Cache-Control', 'no-store').json({ name:req.merchant.name, username, account_type, email:req.session.email, qie_id, qie_id_available:!sandbox, two_factor_enabled:!!two_factor_enabled });
     });
     app.patch('/api/v1/account/profile', requireSession, async (req, res) => {
+        const userId = req.session.user_id;
+        const account_type = await accountTypeFor(userId);
         const name = req.body?.name === undefined ? req.merchant.name : typeof req.body.name === 'string' ? req.body.name.trim() : '';
         if (!name || name.length > 100 || /[\u0000-\u001f\u007f]/.test(name))
-            throw error(400, 'Enter a business name up to 100 characters');
-        const userId = req.session.user_id;
+            throw error(400, account_type === 'personal' ? 'Enter your full name up to 100 characters' : 'Enter a business name up to 100 characters');
         try {
             await db.transaction(async () => {
                 if (req.body.username !== undefined) await saveUsername(userId, usernameOf(req.body.username));
@@ -337,7 +344,7 @@ export async function installAuth(app, db, { secureCookies = false, wallets, sen
             if (['SQLITE_CONSTRAINT_UNIQUE', '23505'].includes(failure.code)) throw error(409, 'This username is already in use.');
             throw failure;
         }
-        res.set('Cache-Control', 'no-store').json({ name, username:await usernameFor(userId), email:req.session.email });
+        res.set('Cache-Control', 'no-store').json({ name, username:await usernameFor(userId), account_type, email:req.session.email });
     });
     app.post('/api/account/api-key', requireSession, async (req, res) => { await authorizeTransaction(req); const key = `${keyPrefix}${randomBytes(32).toString('hex')}`; await db.prepare('UPDATE merchants SET key_hash=? WHERE id=?').run(digest(key), req.merchant.id); res.json({ api_key: key }); });
     const accountPage = filename => async (req, res) => {

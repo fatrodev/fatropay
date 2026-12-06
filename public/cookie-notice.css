@@ -1,0 +1,39 @@
+.fatropay-cookie-notice {
+    position: fixed;
+    z-index: 1000;
+    inset-inline: 1rem;
+    bottom: max(1rem, env(safe-area-inset-bottom));
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    width: auto;
+    max-width: 42rem;
+    margin: 0 auto;
+    padding: 1rem 1.125rem;
+    border: 1px solid #364630;
+    border-radius: 1rem;
+    background: #151c14;
+    color: #f4f7ef;
+    box-shadow: 0 12px 40px #0008;
+    font: 0.875rem/1.5 system-ui, sans-serif;
+}
+.fatropay-cookie-notice[hidden] { display: none; }
+.fatropay-cookie-notice h2 { margin: 0 0 .25rem; font-size: 1rem; color: inherit; }
+.fatropay-cookie-notice p { margin: 0; color: #d3decd; }
+.fatropay-cookie-notice a { color: #cbf68b; text-decoration: underline; }
+.fatropay-cookie-notice button {
+    flex: none;
+    padding: .65rem .9rem;
+    border: 0;
+    border-radius: .625rem;
+    background: #cbf68b;
+    color: #182411;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.fatropay-cookie-notice :focus-visible { outline: 2px solid white; outline-offset: 3px; }
+@media (max-width: 36rem) {
+    .fatropay-cookie-notice { align-items: stretch; flex-direction: column; }
+}

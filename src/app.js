@@ -58,7 +58,7 @@ async function addColumn(db, table, name, definition) {
     if (!(await db.prepare(`PRAGMA table_info(${table})`).all()).some(column => column.name === name))
         await db.initializeSqliteSchema(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
 }
-export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, oneInchApiKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
+export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
     if (!Number.isInteger(paymentTtlMinutes) || paymentTtlMinutes < 5 || paymentTtlMinutes > 1440)
         throw Error('Payment TTL must be between 5 and 1440 minutes');
     if (!adminToken || adminToken.length < 32)
@@ -288,8 +288,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     const { requireSession,reauthenticate,requireTransactionPin,authorizeTransaction } = await installAuth(app, db, { secureCookies, pinKey:masterKey, wallets, sendAccountEmail, requireEmailVerification, twoFactor, alerts, now, activeNetworks, primaryNetwork, openRegistration, qieIdResolver, cookieName:testnet ? 'fatropay_' + environment + '_session' : undefined, keyPrefix:testnet ? 'fp_test_' : undefined });
     twoFactor.routes(app, { requireSession, reauthenticate, authorizeTransaction, alerts });
     installQieSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, now });
-    installWalletSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now });
-    const changellyFunding = installAssetSwaps(app, { requireSession, requireTransactionPin, enabled:!testnet, assets, chainEnabled, accountFor, masterKey, apiKey:swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, now });
+    installWalletSwaps(app, { requireSession, authorizeTransaction, withdrawals, keys, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now });
+    const changellyFunding = installAssetSwaps(app, { requireSession, requireTransactionPin, enabled:!testnet, assets, chainEnabled, accountFor, masterKey, apiKey:swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, now });
     const auth = async (req, res, next) => {
         if (!req.headers.authorization)
             return await requireSession(req, res, next);
@@ -529,7 +529,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     app.get('/developers/checkout', (req, res) => {
         res.sendFile(new URL('../public/developers/checkout/index.html', import.meta.url).pathname);
     });
-    for (const page of ['about', 'white-paper'])
+    for (const page of ['about', 'white-paper', 'terms'])
         app.get('/' + page, (req, res) => res.sendFile(new URL('../public/' + page + '/index.html', import.meta.url).pathname));
     app.use(express.static(new URL('../public', import.meta.url).pathname));
     app.use((err, req, res, next) => {

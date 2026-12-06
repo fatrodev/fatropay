@@ -1,3 +1,4 @@
+import { swapsXyzExchange } from './swaps-xyz.js';
 import { changellyExchange } from './changelly.js';
 import { simpleSwapExchange } from './simpleswap.js';
 import { changeNowExchange } from './changenow.js';
@@ -34,7 +35,7 @@ const sameAddress = (a,b,network) => typeof a === 'string' && typeof b === 'stri
     (networks[network].family === 'evm' ? a.toLowerCase() === b.toLowerCase() : a === b);
 const party = (side, pair, prefix) => side?.coinCode === pair['coin'+prefix] && side.network === pair['network'+prefix];
 
-export function installAssetSwaps(app, { requireSession, requireTransactionPin, enabled, assets, chainEnabled, apiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, masterKey, accountFor, now, fetcher = fetch }) {
+export function installAssetSwaps(app, { requireSession, requireTransactionPin, enabled, assets, chainEnabled, apiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, masterKey, accountFor, now, fetcher = fetch }) {
     const route = '/api/v1/asset-swaps';
     const catalog = enabled ? assets.filter(asset => nativeNetworks[asset.network]) : [];
     const cache = new Map();
@@ -43,7 +44,8 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
     if (changeNowApiKey) adapters.set('changenow',changeNowExchange({...adapterOptions,key:changeNowApiKey}));
     if (simpleSwapApiKey) adapters.set('simpleswap',simpleSwapExchange({...adapterOptions,key:simpleSwapApiKey}));
     if (enabled && changellyPrivateKey) adapters.set('changelly',changellyExchange({privateKeyHex:changellyPrivateKey,fetcher,now}));
-    const providerName = id => ({changenow:'ChangeNOW',simpleswap:'SimpleSwap',changelly:'Changelly'})[id] || 'Exolix';
+    if (enabled && swapsXyzApiKey) adapters.set('swapsxyz',swapsXyzExchange({...adapterOptions,key:swapsXyzApiKey}));
+    const providerName = id => ({changenow:'ChangeNOW',simpleswap:'SimpleSwap',changelly:'Changelly',swapsxyz:'Swaps.xyz'})[id] || 'Exolix';
     const mac = value => createHmac('sha256',masterKey).update('asset-swap-v1:' + value).digest();
     const seal = data => {
         const value = Buffer.from(JSON.stringify(data)).toString('base64url');
@@ -107,7 +109,8 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
     }
     app.get(route, requireSession, (req,res) => {
         res.set('Cache-Control','no-store').json({enabled:!!(apiKey || adapters.size) && enabled,assets:catalog.map(asset => ({
-            id:asset.id, symbol:asset.symbol, network_name:asset.network_name, available:chainEnabled(asset.network)
+            id:asset.id, symbol:asset.symbol, network_name:asset.network_name,
+            available:chainEnabled(asset.network) && Boolean(apiKey || [...adapters.values()].some(adapter => !adapter.supportsAsset || adapter.supportsAsset(asset)))
         }))});
     });
     app.post(route + '/quote', requireSession, async (req,res) => {
@@ -127,7 +130,15 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
         async function candidate(provider) {
             let rate;
             const adapter = adapters.get(provider);
-            if (adapter) rate = await adapter.quote(from,to,amount);
+            let wallets;
+            if (adapter?.supports && !adapter.supports(from,to)) throw failure(409,'The exchange does not cover this pair.');
+            if (adapter?.needsWallets) {
+                const [refund,payout] = await Promise.all([
+                    accountFor(req.merchant.id,from.network),accountFor(req.merchant.id,to.network)
+                ]);
+                rate = await adapter.quote(from,to,amount,payout.address,refund.address);
+                wallets = {refund:refund.address,payout:payout.address};
+            } else if (adapter) rate = await adapter.quote(from,to,amount);
             else {
                 const pair = await pairFor(from,to);
                 rate = await request('rate?' + new URLSearchParams({...pair,amount}),{},validateLimits);
@@ -136,7 +147,7 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
             try {
                 if (amountUnits(decimal(rate.fromAmount),from) !== requested) throw Error();
                 const units = amountUnits(decimal(rate.toAmount),to);
-                return {provider,units,limits,rateId:rate.rateId,expires:Math.min(now()+90000,rate.validUntil ?? Infinity)};
+                return {provider,units,limits,wallets,rateId:rate.rateId,expires:Math.min(now()+90000,rate.validUntil ?? Infinity)};
             } catch { throw failure(409,'The exchange returned no usable quote for that amount. Try a different amount or pair.'); }
         }
         const providers = [...(apiKey ? ['exolix'] : []),...adapters.keys()];
@@ -150,11 +161,12 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
                 throw failure(503,'The exchanges are temporarily unavailable. Try again shortly.');
             throw failure(409,'No configured exchange returned a usable quote for this pair and amount.');
         }
-        const best = quotes.reduce((first,next) => next.units > first.units ? next:first);
+        const fixed = quotes.filter(quote=>!adapters.get(quote.provider)?.floating);
+        const best = (fixed.length ? fixed : quotes).reduce((first,next) => next.units > first.units ? next:first);
         const estimate = formatUnits(best.units,to.decimals);
         const {provider,rateId,expires} = best;
-        const ticket = seal({from:from.id,to:to.id,amount,estimate,expires,provider,rateId,user:req.session.user_id});
-        res.set('Cache-Control','no-store').json({amount,estimate,expires_at:expires,ticket,provider:providerName(provider),...best.limits});
+        const ticket = seal({from:from.id,to:to.id,amount,estimate,expires,provider,rateId,...best.wallets,user:req.session.user_id});
+        res.set('Cache-Control','no-store').json({amount,estimate,expires_at:expires,ticket,provider:providerName(provider),floating:adapters.get(provider)?.floating || false,...best.limits});
     });
     app.post(route + '/order', requireSession, async (req,res) => {
         requireTransactionPin(req);
@@ -170,7 +182,7 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
         const numeric = Number(amount);
         if (!refundAddress || !withdrawalAddress || amountUnits(decimal(numeric),from) !== amountUnits(amount,from))
             throw failure(409,'The selected wallets or amount cannot be used for this swap.');
-        const order = adapter ? await adapter.order(from,to,amount,withdrawalAddress,refundAddress,saved.rateId)
+        const order = adapter ? await adapter.order(from,to,amount,withdrawalAddress,refundAddress,saved.rateId,saved)
             : await request('transactions',{method:'POST',body:JSON.stringify({...pair,amount:numeric,withdrawalAddress,refundAddress})});
         let estimate;
         try {
@@ -192,10 +204,10 @@ export function installAssetSwaps(app, { requireSession, requireTransactionPin, 
         const providerExpiry = Date.parse(order.validUntil);
         const fundBy = Math.min(created + 120000,Number.isFinite(providerExpiry) ? providerExpiry : Infinity);
         if (fundBy <= now()) throw failure(409,'The exchange order expired. Get a new quote.');
-        const funding_ticket = saved.provider === 'changelly' && from.network === 'qie'
+        const funding_ticket = saved.provider === 'swapsxyz' || (saved.provider === 'changelly' && from.network === 'qie')
             ? seal({kind:'changelly-funding',asset:from.id,amount,destination:order.depositAddress,expires:fundBy,user:req.session.user_id}) : undefined;
         res.set('Cache-Control','no-store').json({funding_ticket,id:order.id,provider:providerName(saved.provider),asset_id:from.id,amount,fund_by:fundBy,
-            estimated:formatUnits(estimate,to.decimals),symbol:to.symbol,destination:order.depositAddress,payout:withdrawalAddress,
+            estimated:formatUnits(estimate,to.decimals),floating:adapter?.floating || false,symbol:to.symbol,destination:order.depositAddress,payout:withdrawalAddress,
             tracking:seal({id:order.id,provider:saved.provider,expires:now() + 7 * 86400000,user:req.session.user_id})});
     });
     app.post(route + '/status', requireSession, async (req,res) => {

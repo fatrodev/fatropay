@@ -14,6 +14,23 @@ function notify(text, success = false) {
     status.dataset.success = String(success);
 }
 
+const accountTypeField = $('#account-type-field');
+
+function updateSignupName() {
+    const selected = accountTypeField.querySelector('input:checked');
+    const business = selected?.value === 'business';
+    const name = $('#name');
+    const autocomplete = business ? 'organization' : 'name';
+    if (name.autocomplete !== autocomplete) name.value = '';
+    $('#signup-name-label').textContent = business ? 'Business name' : 'Full name';
+    name.autocomplete = autocomplete;
+    name.placeholder = business ? 'Your business name' : 'Your full name';
+    name.required = mode === 'register' && Boolean(selected);
+    name.disabled = $('#name-field').hidden = !name.required;
+}
+
+accountTypeField.addEventListener('change', updateSignupName);
+
 function setMode(value, initial = false) {
     mode = Object.hasOwn(emailModes, value) || value === 'register' ? value : 'login';
     const emailMode = emailModes[mode], register = mode === 'register';
@@ -33,9 +50,8 @@ function setMode(value, initial = false) {
     $('#login-tab').setAttribute('aria-selected', String(!register));
     $('#register-tab').setAttribute('aria-selected', String(register));
     $('#username-field').hidden = $('#username').disabled = !register;
-    $('#name-field').hidden = !register;
-    $('#name').required = register;
-    $('#name').disabled = !register;
+    accountTypeField.hidden = accountTypeField.disabled = !register;
+    updateSignupName();
     $('#password-help').hidden = !register;
     $('#password').minLength = register ? 12 : 1;
     $('#password').autocomplete = register ? 'new-password' : 'current-password';
@@ -70,7 +86,7 @@ function setQieMode(enabled) {
     $('#login-identifier-field').hidden = $('#email').disabled = walletLogin;
     $('#login-identifier-label').textContent = register ? 'Email address' : 'Email or username';
     $('#email').type = register ? 'email' : 'text';
-    $('#email').placeholder = register ? 'you@business.com' : 'Email address or username';
+    $('#email').placeholder = register ? 'you@example.com' : 'Email address or username';
     $('#login-password-field').hidden = $('#password').disabled = walletLogin;
     $('#login-links').hidden = !login || walletLogin;
     $('#submit').replaceChildren(document.createTextNode(register

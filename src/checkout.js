@@ -30,6 +30,8 @@ function confirmationPage(payment, merchant, asset) {
     <link rel="icon" href="/favicon-96.png" type="image/png">
     <link rel="stylesheet" href="/checkout.css?v=receipt-check">
     <link rel="stylesheet" href="/icons.css">
+    <link rel="stylesheet" href="/cookie-notice.css">
+    <script defer src="/cookie-notice.js"></script>
 </head>
 <body>
     <header class="brand"><a href="/">◈ fatropay</a><span>Secure crypto payment</span></header>

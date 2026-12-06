@@ -37,6 +37,21 @@ The same Swap screen offers connected-wallet quotes from THORChain and 1inch whe
 
 Set the server-side `ONEINCH_API_KEY` to enable 1inch Classic quotes for same-chain swaps on Ethereum, BNB Smart Chain, Polygon, and Avalanche. Fatropay accepts supported Aggregation Router V6 transaction formats and shows the minimum payout before requesting a wallet signature. A token may require a separate exact-amount approval. The payout goes to the same connected wallet. For both providers, the connected wallet pays source network gas. QIE cross-chain availability continues to depend on configured exchange providers.
 
+Additional providers use the same Swap screen. Set credentials on the server and enable the supported networks first.
+
+| Provider | Server configuration | Initial coverage |
+| --- | --- | --- |
+| 0x | `ZERO_X_API_KEY` | Same-chain connected-wallet swaps on Ethereum, BNB Chain, Polygon, and Avalanche |
+| Rango | `RANGO_API_KEY` | Same-chain swaps through Rango’s verified router on those EVM networks |
+| SwapKit | `SWAPKIT_API_KEY` | Same-chain connected-wallet routes through the supported 1inch router |
+| SWFT Bridgers | `BRIDGERS_SOURCE_FLAG` | Cross-chain swaps from BNB Chain, Polygon, or Avalanche into supported Fatropay receive assets |
+| Swaps.xyz (MoonPay Trade) | `SWAPS_XYZ_API_KEY` | Floating-rate deposit orders from Fatropay balances on supported EVM networks |
+| CoW Swap | `COW_SWAP_ENABLED=true` | Ethereum ERC-20 pairs through signed orders with order tracking |
+| LiquidMesh | `LIQUIDMESH_API_KEY`, `LIQUIDMESH_SIGNING_KEY` | Same-chain Ethereum and BNB Chain swaps through the supported router |
+
+Use the approved MoonPay **Trade** credential for Swaps.xyz. For LiquidMesh, register the Ed25519 public key with LiquidMesh and set the signing key to the provider’s Base64 seed or seed plus public key format. The server requires a live quote for the selected amount, assets, and networks. Fatropay compares connected-wallet routes by verified minimum payout and considers floating-rate Swaps.xyz quotes when fixed-rate balance quotes are unavailable. The transaction PIN is required after review. A connected wallet then signs the transaction, approval, or CoW order as appropriate.
+
+
 ### QIE ID on mobile
 
 Set `WALLETCONNECT_PROJECT_ID` to a Reown project ID that allows the Fatropay origin. In a browser without an injected wallet, Fatropay uses QIE Wallet's registered native link, with a pairing QR and copyable URI as alternatives. Set `QIE_WALLET_CONNECT_URL` only to override the pairing link with an official URL that accepts a `uri` query parameter. Fatropay requests WalletConnect message signing on Ethereum with optional QIE Mainnet support, and verifies the recovered signer against the QIE ID on QIE Mainnet (chain `1990`). After approval, users can return to the original browser tab to finish sign-in. [WalletConnect mobile linking](https://docs.walletconnect.com/wallets/flutter/mobile-linking)

@@ -1,10 +1,10 @@
-import { quoteQieSwap, submitWalletSwap, qieSwapBalances, quoteWalletSwap, walletSwapBalance } from './qie-swaps.js?v=pin-after-quote';
+import { quoteQieSwap, submitWalletSwap, qieSwapBalances, quoteWalletSwap, walletSwapBalance } from './qie-swaps.js?v=wallet-balance-source';
 
 const get = name => document.getElementById('asset-swap-' + name);
 const form = get('form'), modal = document.getElementById('swap-modal'), status = get('status');
 const track = get('track'), orderButton = get('order'), quoteButton = get('quote');
 const alternative = get('alternative');
-let walletRoutes = new Map(), walletTokens = {};
+let walletRoutes = new Map(), managedRoutes = new Set(), walletTokens = {};
 const trackingKey = 'fatropay-swap-last';
 let balanceVersion = 0;
 let listing = [], reviewed, busy = false, exchangeEnabled = false, version = 0;
@@ -29,9 +29,12 @@ function options(select, entries, selected = select.value) {
 
 function walletRoute(from,to) { return walletRoutes.get(from?.id + '>' + to?.id); }
 
+function isManaged(route) { return route === 'managed' || route === 'exchange'; }
+
 function routeFor(from,to) {
     if (!from || !to || from === to) return null;
     if (from.dexOnly || to.dexOnly) return from.dexSymbol && to.dexSymbol ? 'QIEDEX' : null;
+    if (managedRoutes.has(from.id + '>' + to.id)) return 'managed';
     return exchangeEnabled && from.exchangeAvailable !== false && to.exchangeAvailable !== false ? 'exchange' : walletRoute(from,to);
 }
 
@@ -39,9 +42,9 @@ function assetFor(id) { return listing.find(asset => asset.id === id); }
 function label(asset) { return asset.symbol + ' · ' + asset.network_name; }
 
 function balanceText(value, asset) {
-    if (value === null || value === undefined) return 'Balance unavailable';
-    if (FatropayToken.hidden) return 'Balance ••••';
-    return 'Balance ' + FatropayAmount.label(value,{symbol:asset.symbol}) + ' ' + asset.symbol;
+    if (value === null || value === undefined) return ' unavailable';
+    if (FatropayToken.hidden) return ' ••••';
+    return ' ' + FatropayAmount.label(value,{symbol:asset.symbol}) + ' ' + asset.symbol;
 }
 
 async function updateBalances(connect = false) {
@@ -51,6 +54,9 @@ async function updateBalances(connect = false) {
     panels.forEach(panel => { panel.textContent = ''; });
     if (!from || !to) return;
     const route = reviewed?.route || routeFor(from,to);
+    const connected = route && !isManaged(route);
+    const source = connected ? 'Connected wallet balance' : 'Fatropay available balance';
+    panels[0].textContent = connected ? 'Balance from your connected wallet' : source;
     let amounts;
     if (route === 'QIEDEX') {
         try { amounts = await qieSwapBalances([from.dexToken,to.dexToken],connect); }
@@ -58,7 +64,7 @@ async function updateBalances(connect = false) {
             if (revision === balanceVersion) panels[0].textContent = 'Connected wallet balance unavailable';
             if (connect) throw error;
         }
-    } else if (route && route !== 'exchange') {
+    } else if (route && !isManaged(route)) {
         try { amounts = [await walletSwapBalance(walletTokens[from.id],connect)]; }
         catch (error) {
             if (revision === balanceVersion) panels[0].textContent = 'Connected wallet balance unavailable';
@@ -71,7 +77,7 @@ async function updateBalances(connect = false) {
         });
     }
     if (revision !== balanceVersion || !amounts) return;
-    amounts.forEach((amount,index) => { panels[index].textContent = balanceText(amount,[from,to][index]); });
+    amounts.forEach((amount,index) => { panels[index].textContent = source + balanceText(amount,[from,to][index]); });
     return amounts[0];
 }
 
@@ -85,8 +91,8 @@ function updateRoute() {
     const from = assetFor(get('from').value), to = assetFor(get('to').value);
     const route = routeFor(from,to), fallback = walletRoute(from,to);
     quoteButton.disabled = busy || !route;
-    quoteButton.textContent = route && route !== 'exchange' && route !== 'QIEDEX' ? 'Get ' + route + ' wallet quote' : 'Get quote';
-    alternative.hidden = !(route === 'exchange' && fallback);
+    quoteButton.textContent = route && !isManaged(route) && route !== 'QIEDEX' ? 'Get ' + route + ' wallet quote' : 'Get quote';
+    alternative.hidden = !(isManaged(route) && fallback);
     alternative.textContent = fallback ? 'Get ' + fallback + ' wallet quote' : '';
     if (!exchangeEnabled && from && to && !routeFor(from,to))
         status.textContent = 'Choose a supported pair for a connected wallet swap.';
@@ -105,6 +111,7 @@ window.openAssetSwap = async asset => {
         if (request !== version || !modal.open) return;
         exchangeEnabled = exchange.enabled;
         walletRoutes = new Map((wallet?.routes || []).map(({from,to,provider}) => [from + '>' + to,provider]));
+        managedRoutes = new Set((wallet?.routes || []).filter(route => route.managed).map(({from,to}) => from + '>' + to));
         walletTokens = wallet?.tokens || {};
         const connected = new Set((wallet?.routes || []).flatMap(({from,to}) => [from,to]));
         listing = exchange.assets.map(item => item.id === 'qie:QIEV3' && dex.enabled
@@ -158,9 +165,11 @@ async function run(task,button) {
 
 get('max').onclick = () => void run(async () => {
     const route = reviewed?.route || routeFor(assetFor(get('from').value),assetFor(get('to').value));
-    if (route === 'exchange' && !lastWallet) await load();
+    if (isManaged(route) && !lastWallet) await load();
     const balance = await updateBalances(true);
-    if (!balance || !/[1-9]/.test(balance)) throw Error('No available balance for this asset.');
+    if (!balance || !/[1-9]/.test(balance)) throw Error(route && !isManaged(route)
+        ? 'Your connected wallet has no available balance for this asset on the selected network.'
+        : 'Your Fatropay wallet has no available balance for this asset on the selected network.');
     get('amount').value = route === 'THORChain'
         ? balance.replace(/(\.\d{8})\d+$/,'$1') : balance;
     clearReview();
@@ -173,10 +182,12 @@ function getQuote(button,connected = false) {
         const from = assetFor(get('from').value), to = assetFor(get('to').value), amount = get('amount').value;
         const route = connected ? walletRoute(from,to) : routeFor(from,to);
         if (!route) return;
-        status.textContent = route === 'exchange' ? 'Checking live exchange availability…' : 'Connect your wallet to get a live quote…';
+        status.textContent = isManaged(route) ? 'Checking live swap availability…' : 'Connect your wallet to get a live quote…';
         const quote = route === 'exchange'
             ? await api('/asset-swaps/quote',{method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})})
-            : route === 'QIEDEX' ? await quoteQieSwap(from.dexSymbol,to.dexSymbol,amount)
+            : route === 'managed'
+                ? await api('/wallet-swaps/managed-quote',{method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})})
+                : route === 'QIEDEX' ? await quoteQieSwap(from.dexSymbol,to.dexSymbol,amount)
                 : await quoteWalletSwap(from.id,to.id,amount,walletTokens[from.id]);
         if (!quote) { status.textContent = ''; return; }
         if (request !== version || !modal.open || from.id !== get('from').value || to.id !== get('to').value || amount !== get('amount').value) return;
@@ -186,12 +197,13 @@ function getQuote(button,connected = false) {
         const entries = [
             ['You pay',quote.amount + ' ' + label(from)],
             ['Estimated receive',estimate + ' ' + label(to)],
-            ['Execution',route !== 'exchange' ? route + ' · Connected wallet' : (quote.provider || 'Exchange') + ' · Fatropay balance'],
+            ...(quote.floating ? [['Rate','Floating. The final payout can change before execution.']] : []),
+            ['Execution',!isManaged(route) ? (quote.provider || route) + ' · Connected wallet' : (quote.provider || 'Exchange') + ' · Fatropay balance'],
             ...(quote.minimum ? [[quote.cross_chain ? 'Swap limit' : 'Minimum received',quote.minimum + ' ' + to.symbol],
                 ['Slippage tolerance',quote.slippage_bps / 100 + '%']] : []),
             ...(Number.isFinite(quote.price_impact) ? [['Price impact',quote.price_impact.toFixed(3) + '%']] : []),
             ...(quote.destination ? [['Payout address',quote.destination]] : []),
-            ['Network fee',route !== 'exchange' ? 'Shown in your wallet' : 'Shown in transfer review'],
+            ['Network fee',quote.fee || (quote.order_type === 'signed' ? 'A token approval may require gas' : route !== 'exchange' ? 'Shown in your wallet' : 'Shown in transfer review')],
             ...(quote.minimum_amount ? [['Exchange minimum',quote.minimum_amount + ' ' + from.symbol]] : []),
             ...(quote.maximum_amount ? [['Exchange maximum',quote.maximum_amount + ' ' + from.symbol]] : []),
             ['Quote expires',new Date(quote.expires_at).toLocaleTimeString()]
@@ -214,6 +226,20 @@ orderButton.onclick = () => void run(async request => {
     if (Date.now() >= reviewed.expires_at) { clearReview(); throw Error('This quote expired. Get a fresh quote.'); }
     const quote = reviewed;
     if (!await ensureTransactionPin() || request !== version || reviewed !== quote || !modal.open) return;
+    if (quote.route === 'managed') {
+        const transfer = await withTransactionPin('Authorize the reviewed swap', pin =>
+            api('/withdrawals',{method:'POST',body:JSON.stringify({quote_id:quote.quote_id,pin})}));
+        if (!transfer || request !== version || reviewed !== quote || !modal.open) return;
+        clearReview();
+        const link = get('explorer');
+        link.href = transfer.transaction_url;
+        link.textContent = 'View swap transaction';
+        link.hidden = false;
+        status.textContent = transfer.status === 'confirmed' ? 'Swap confirmed.'
+            : transfer.status === 'failed' || transfer.status === 'review' ? 'Check the transaction status.'
+                : 'Swap submitted. Track its status from the transaction link.';
+        return;
+    }
     if (quote.route !== 'exchange') {
         const path = quote.route === 'QIEDEX' ? '/qie-swaps/authorize' : '/wallet-swaps/authorize';
         const approved = await withTransactionPin('Authorize the reviewed swap', pin =>
@@ -224,13 +250,21 @@ orderButton.onclick = () => void run(async request => {
             if (request !== version) return;
             clearReview();
             get('explorer').href = (quote.explorer || 'https://mainnet.qie.digital/tx/') + hash;
+            get('explorer').textContent = 'View source transaction';
             get('explorer').hidden = false;
             status.textContent = approval ? 'Token approval submitted.' : 'Swap submitted.';
         });
         if (request !== version) return;
-        if (outcome.result === 'failed') status.textContent = 'The network rejected the transaction.';
+        if (outcome.order) {
+            clearReview();
+            const link = get('explorer');
+            link.href = 'https://explorer.cow.fi/orders/' + outcome.order.uid;
+            link.textContent = 'Track CoW Swap order';
+            link.hidden = false;
+            status.textContent = 'Order submitted. Track it to see when it fills.';
+        } else if (outcome.result === 'failed') status.textContent = 'The network rejected the transaction.';
         else if (outcome.result === 'confirmed') status.textContent = outcome.approval
-            ? 'Token approval confirmed. Get a fresh quote to complete the swap.' : quote.cross_chain ? 'Source confirmed. THORChain is processing the payout on the destination network.' : 'Swap confirmed.';
+            ? 'Token approval confirmed. Get a fresh quote to complete the swap.' : quote.cross_chain ? 'Source confirmed. ' + quote.provider + ' is processing the payout on the destination network.' : 'Swap confirmed.';
         return;
     }
     status.textContent = 'Preparing the exchange order…';

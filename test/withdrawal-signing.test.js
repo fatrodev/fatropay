@@ -1,5 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {Transaction,Wallet,getAddress} from 'ethers';
+import {evmWithdrawalDriver} from '../src/withdrawal-evm.js';
 import {sdkImport,solanaIdentity,tronIdentity,tronHex} from '../src/chain-utils.js';
 import {assetRegistry,erc20} from '../src/assets.js';
 import {utxoDriver} from '../src/utxo-driver.js';
@@ -150,4 +152,25 @@ test('Bitcoin Core withdrawal signs only assigned-wallet inputs and exact recipi
   const allSigned=await service.prepareWithdrawal({...options,amount:maximum.amount,secret:'bitcoin-core'}),allTx=bitcoin.Transaction.fromHex(allSigned.raw);assert.equal(allTx.outs.length,1);assert.equal(allTx.outs[0].value,maximum.amount);assert.equal(allSigned.networkFee,maximum.networkFee);
   tamper=true;await assert.rejects(()=>service.prepareWithdrawal({...options,secret:'bitcoin-core'}),/output verification/);
  }finally{await db.close();}
+});
+
+test('managed native swap signs and broadcasts the reviewed router calldata unchanged', async () => {
+ const signer=Wallet.createRandom(), destination=getAddress('0x111111125421ca6dc452d289314280a0f8842a65');
+ const asset=assets.find(a=>a.id==='ethereum:ETH'), amount=100n, data='0xabcdef01';
+ let broadcasts=0;
+ const driver=evmWithdrawalDriver({
+  confirmations:12, db:{prepare:()=>({all:async()=>[]})},
+  rpc:async()=>({
+   getBalance:async()=>1000000n, getFeeData:async()=>({gasPrice:1n}), getTransactionCount:async()=>0,
+   estimateGas:async(tx)=>{assert.equal(tx.data,data);return 50000n;},
+   broadcastTransaction:async(raw)=>{assert.equal(Transaction.from(raw).data,data);broadcasts++;}
+  })
+ });
+ const signed=await driver.prepareWithdrawal({wallet:{address:signer.address,merchant_id:'merchant'},asset,amount,destination,
+  secret:signer.privateKey,useLatest:true,swap:{data}});
+ const saved={raw_tx:signed.raw,tx_hash:signed.hash,source:signer.address,destination,amount_units:String(amount),
+  fee_units:String(signed.networkFee),meta:JSON.stringify(signed.meta),quote_id:'wq_test'};
+ assert.equal(await driver.broadcast(saved,asset),signed.hash);
+ await assert.rejects(driver.broadcast({...saved,meta:'{}'},asset),/integrity checks/);
+ assert.equal(broadcasts,1);
 });

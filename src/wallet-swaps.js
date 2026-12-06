@@ -1,3 +1,9 @@
+import { liquidMeshSupports, liquidMeshSwap } from './liquidmesh-swap.js';
+import { cowSupports, cowSwap, cowSigningData, submitCowOrder } from './cow-swap.js';
+import { bridgersSupports, bridgersSwap } from './bridgers-swap.js';
+import { swapKitSwap } from './swapkit-swap.js';
+import { rangoSwap } from './rango-swap.js';
+import { zeroXSwap } from './zero-x-swap.js';
 import { Interface, ZeroAddress, formatUnits, getAddress, toQuantity } from 'ethers';
 import { amountUnits } from './assets.js';
 import { failure } from './chain-utils.js';
@@ -34,28 +40,49 @@ const thorAsset = asset => {
 const bps = 100;
 const sameAddress = (a,b) => typeof a === 'string' && a.toLowerCase() === b?.toLowerCase();
 
-export function installWalletSwaps(app, {requireSession, authorizeTransaction, keys, enabled, assets, chainEnabled, accountFor, oneInchApiKey, thorchainEnabled, now, fetcher = fetch}) {
+export function installWalletSwaps(app, {requireSession, authorizeTransaction, withdrawals, keys, enabled, assets, chainEnabled, accountFor, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now, fetcher = fetch}) {
     const path = '/api/v1/wallet-swaps';
-    const review = connectedSwapAuthorization(app, { route:path, requireSession, authorizeTransaction, keys, now });
-    const catalog = enabled ? assets.filter(asset => classicChains.has(asset.chain_id) || Object.hasOwn(thorAssets,asset.id)) : [];
+    const cowContext = req => 'cow-swap-submit:' + req.session.token_hash;
+    const review = connectedSwapAuthorization(app, { route:path, requireSession, authorizeTransaction, keys, now,
+        onAuthorize(req, prepared) {
+            if (!prepared.order) return prepared;
+            return {approval:prepared.approval, expires_at:prepared.expires_at,
+                signing:cowSigningData(prepared.order), wallet_address:prepared.order.wallet,
+                submission:keys.encrypt(JSON.stringify({order:prepared.order,expires_at:prepared.expires_at}),cowContext(req))};
+        }
+    });
+    const catalog = enabled ? assets.filter(asset => classicChains.has(asset.chain_id) || Object.hasOwn(thorAssets,asset.id) || bridgersSourceFlag && ['solana','bitcoin'].includes(asset.network)) : [];
 
-    function providerFor(from,to) {
-        if (from.id === to.id) return null;
-        if (oneInchApiKey && from.chain_id === to.chain_id && classicChains.has(from.chain_id)) return '1inch';
-        if (thorchainEnabled && from.network !== to.network && thorAsset(from) && thorAssets[from.network + ':' + from.native_symbol]?.router &&
-            thorAsset(to) && chainEnabled(to.network)) return 'THORChain';
-        return null;
+    function providersFor(from,to) {
+        if (from.id === to.id) return [];
+        if (from.chain_id === to.chain_id && classicChains.has(from.chain_id)) {
+            return [
+                ...(oneInchApiKey ? ['1inch'] : []),
+                ...(zeroXApiKey && rpc && chainEnabled(from.network) ? ['0x'] : []),
+                ...(rangoApiKey && chainEnabled(from.network) ? ['Rango'] : []),
+                ...(swapKitApiKey && chainEnabled(from.network) ? ['SwapKit'] : []),
+                ...(cowSwapEnabled && cowSupports(from,to) && chainEnabled(from.network) ? ['CoW Swap'] : []),
+                ...(liquidMeshApiKey && liquidMeshSigningKey && liquidMeshSupports(from,to) && chainEnabled(from.network) ? ['LiquidMesh'] : [])
+            ];
+        }
+        return [
+            ...(thorchainEnabled && from.network !== to.network && thorAsset(from) &&
+                thorAssets[from.network + ':' + from.native_symbol]?.router && thorAsset(to) && chainEnabled(to.network) ? ['THORChain'] : []),
+            ...(bridgersSourceFlag && bridgersSupports(from,to) && chainEnabled(from.network) &&
+                chainEnabled(to.network) ? ['SWFT Bridgers'] : [])
+        ];
     }
 
-    async function request(url,provider,params,headers) {
+    async function request(url,provider,params,headers,body) {
         try {
             const response = await fetcher(url + (params ? '?' + new URLSearchParams(params) : ''), {
-                headers, redirect:'error', signal:AbortSignal.timeout(7000)
+                ...(body ? {method:'POST',body:JSON.stringify(body),headers:{...headers,'Content-Type':'application/json'}} : {headers}),
+                redirect:'error', signal:AbortSignal.timeout(7000)
             });
             if ([400,404,409,422].includes(response.status)) throw failure(409,provider + ' has no live route for this pair and amount.');
             if (!response.ok) throw Error();
             const data = await response.json();
-            if (!data || typeof data !== 'object') throw Error();
+            if (!data || !['object','string'].includes(typeof data)) throw Error();
             return data;
         } catch (error) {
             if (error.status === 409) throw error;
@@ -133,6 +160,10 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, k
         const swap = await request(url + '/swap','1inch',{
             ...params,from:wallet,receiver:wallet,minReturn:String(floor),disableEstimate:'true'
         },headers);
+        return verifyClassic(from,to,wallet,amount,swap,floor);
+    }
+
+    function verifyClassic(from,to,wallet,amount,swap,floor) {
         const value = from.contract ? 0n : amount;
         let minimum;
         try {
@@ -140,7 +171,7 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, k
             if (!sameAddress(tx.from,wallet) || !sameAddress(tx.to,classicRouter) || BigInt(tx.value) !== value ||
                 !positive(swap.dstAmount) || typeof tx.data !== 'string' || tx.data.length > 30000) throw Error();
             const [executor,desc] = calls.decodeFunctionData('swap',tx.data);
-            if (executor === ZeroAddress || !sameAddress(desc.srcToken,params.src) || !sameAddress(desc.dstToken,params.dst) ||
+            if (executor === ZeroAddress || !sameAddress(desc.srcToken,from.contract || native) || !sameAddress(desc.dstToken,to.contract || native) ||
                 (desc.dstReceiver !== wallet && desc.dstReceiver !== ZeroAddress) ||
                 (from.contract && desc.srcReceiver !== executor && desc.srcReceiver !== classicRouter) ||
                 desc.amount !== amount || desc.flags !== 0n || desc.minReturnAmount < floor ||
@@ -158,8 +189,9 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, k
 
     app.get(path,requireSession,(_req,res) => {
         const routes = catalog.flatMap(from => catalog.flatMap(to => {
-            const provider = providerFor(from,to);
-            return provider ? [{from:from.id,to:to.id,provider}] : [];
+            const providers = providersFor(from,to);
+            const managed = Boolean(withdrawals && !from.contract && providers.includes('SwapKit'));
+            return providers.length ? [{from:from.id,to:to.id,provider:providers.join(' / '),...(managed ? {managed} : {})}] : [];
         }));
         const tokens = Object.fromEntries(catalog.map(asset => [asset.id,{
             chain_id:asset.chain_id, address:asset.contract, decimals:asset.decimals
@@ -167,19 +199,66 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, k
         res.set('Cache-Control','no-store').json({routes,tokens});
     });
 
+    app.post(path + '/managed-quote',requireSession,async (req,res) => {
+        const from = catalog.find(asset => asset.id === req.body.from), to = catalog.find(asset => asset.id === req.body.to);
+        if (!withdrawals || !from || !to || from.contract || !providersFor(from,to).includes('SwapKit'))
+            throw failure(409,'No Fatropay wallet swap is available for this pair.');
+        const amount = amountUnits(req.body.amount,from);
+        const wallet = (await accountFor(req.merchant.id,from.network)).address;
+        const quote = await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now});
+        const transfer = await withdrawals.quote(req.merchant.id,req.session.user_id,{
+            asset_id:from.id, amount:formatUnits(amount,from.decimals), destination:quote.tx.to, source_address:wallet
+        },false,quote.expires_at,true,quote.tx);
+        res.set('Cache-Control','no-store').json({
+            provider:'SwapKit', amount:transfer.amount, estimated:quote.estimated, minimum:quote.minimum,
+            slippage_bps:bps, expires_at:Date.parse(transfer.expires_at), destination:quote.destination,
+            fee:transfer.maximum_network_fee + ' ' + transfer.fee_currency, quote_id:transfer.id
+        });
+    });
+
     app.post(path + '/quote',requireSession,async (req,res) => {
         const from = catalog.find(asset => asset.id === req.body.from), to = catalog.find(asset => asset.id === req.body.to);
-        const provider = from && to && providerFor(from,to);
-        if (!provider) throw failure(409,'No connected wallet route is configured for this pair.');
+        const providers = from && to ? providersFor(from,to) : [];
+        if (!providers.length) throw failure(409,'No connected wallet route is configured for this pair.');
         let wallet;
         try { wallet = getAddress(req.body.wallet); } catch {}
         if (!wallet || wallet === ZeroAddress) throw failure(400,'Connect a valid EVM wallet.');
         const amount = amountUnits(req.body.amount,from);
-        const quote = provider === 'THORChain' ? await thorQuote(req,from,to,wallet,amount) : await classicQuote(from,to,wallet,amount);
+        const results = await Promise.allSettled(providers.map(async provider => {
+            const quote = provider === 'THORChain' ? await thorQuote(req,from,to,wallet,amount)
+                : provider === '0x' ? await zeroXSwap({from,to,wallet,amount,bps,apiKey:zeroXApiKey,rpc,request,tokenApproval,now})
+                : provider === 'Rango' ? await rangoSwap({from,to,wallet,amount,bps,apiKey:rangoApiKey,request,tokenApproval,now})
+                : provider === 'SwapKit' ? await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now})
+                : provider === 'SWFT Bridgers' ? await bridgersSwap({from,to,wallet,amount,bps,sourceFlag:bridgersSourceFlag,
+                    payout:(await accountFor(req.merchant.id,to.network)).address,request,tokenApproval,now})
+                : provider === 'CoW Swap' ? await cowSwap({from,to,wallet,amount,bps,request,tokenApproval,now})
+                : provider === 'LiquidMesh' ? await liquidMeshSwap({from,to,wallet,amount,bps,apiKey:liquidMeshApiKey,seed:liquidMeshSigningKey,request,tokenApproval,now})
+                : await classicQuote(from,to,wallet,amount);
+            return {provider,quote};
+        }));
+        const candidates = results.flatMap(result => result.status === 'fulfilled' && result.value.quote.expires_at > now()
+            ? [result.value] : []);
+        if (!candidates.length)
+            throw results.find(result => result.status === 'rejected')?.reason || failure(409,'Get a fresh swap quote.');
+        const {provider,quote} = candidates.reduce((best,next) =>
+            amountUnits(next.quote.minimum,to) > amountUnits(best.quote.minimum,to) ? next : best);
         res.set('Cache-Control','no-store').json(review(req, {
-            ...quote, provider, chain_id:from.chain_id, cross_chain:provider === 'THORChain',
+            ...quote, provider, chain_id:from.chain_id, cross_chain:quote.cross_chain || provider === 'THORChain',
             explorer:networks[from.network].explorer.replace(/address\/$/,'tx/'),
             amount:formatUnits(amount,from.decimals), amount_units:String(amount), slippage_bps:bps
         }));
+    });
+    app.post(path + '/submit-cow',requireSession,async (req,res) => {
+        let prepared;
+        try {
+            if (!enabled || !cowSwapEnabled || typeof req.body.submission !== 'string' || req.body.submission.length > 12000)
+                throw Error();
+            prepared = JSON.parse(keys.decrypt(req.body.submission,cowContext(req)));
+            if (prepared.expires_at <= now() || !/^0x[0-9a-f]{130}$/i.test(req.body.signature)) throw Error();
+        } catch {
+            throw failure(409,'This CoW Swap authorization is invalid or expired.');
+        }
+        const result = await submitCowOrder({prepared:prepared.order,signature:req.body.signature,request});
+        res.set('Cache-Control','no-store').json(result);
     });
 }

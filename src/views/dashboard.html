@@ -84,12 +84,12 @@
             <button id="account-profile-edit" type="button" class="secondary" aria-controls="account-profile-form" hidden>Edit</button>
         </div>
         <dl id="account-profile-details" class="account-profile-details" hidden>
-            <div><dt>Business name</dt><dd id="account-profile-display-name"></dd></div>
+            <div><dt id="account-profile-name-heading">Business name</dt><dd id="account-profile-display-name"></dd></div>
             <div><dt>Username</dt><dd id="account-profile-display-username"></dd></div>
             <div><dt>Account email</dt><dd id="account-profile-display-email"></dd></div>
         </dl>
         <form id="account-profile-form" hidden>
-            <div><label for="account-profile-name">Business name</label><input id="account-profile-name" name="name" type="text" maxlength="100" autocomplete="organization" required></div>
+            <div><label id="account-profile-name-label" for="account-profile-name">Business name</label><input id="account-profile-name" name="name" type="text" maxlength="100" autocomplete="organization" required></div>
             <div><label for="account-profile-username">Username</label><input id="account-profile-username" name="username" maxlength="30" pattern="[A-Za-z0-9_.\-]{3,30}" autocomplete="username"></div>
             <div class="account-profile-actions">
                 <button id="account-profile-cancel" type="button" class="secondary">Cancel</button>
@@ -546,4 +546,4 @@
         <button id="draft-preview-confirm" type="button">Confirm schedule</button>
     </div>
 </dialog>
-<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=small-payment-fees"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=pin-after-quote"></script></body></html>
+<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=account-type"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=managed-swapkit"></script></body></html>

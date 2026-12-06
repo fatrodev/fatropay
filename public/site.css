@@ -29,3 +29,11 @@
 
 .qie-login-wallet-help {display:grid;gap:5px;margin-top:9px;padding:9px 11px;border:1px solid var(--line);border-radius:9px;background:#1b2518;color:var(--muted);font-size:12px}
 .qie-login-wallet-help a {display:inline-flex;align-items:center;gap:4px;justify-self:start;color:var(--lime)}
+
+.signup-account-types { margin: 0; padding: 0; border: 0; min-width: 0; }
+.signup-account-types legend { margin-bottom: .5rem; }
+.signup-account-types > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.signup-account-types label { display: flex; align-items: flex-start; padding: .75rem; gap: .5rem; border: 1px solid var(--line); border-radius: .75rem; cursor: pointer; }
+.signup-account-types label:has(:checked) { border-color: var(--lime); background: #cbf68b12; }
+.signup-account-types input[type="radio"] { width: auto; flex: none; margin: .2rem 0 0; accent-color: var(--lime); }
+.signup-account-types small { display: block; margin-top: .2rem; color: var(--muted); }

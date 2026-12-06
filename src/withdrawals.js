@@ -61,17 +61,23 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    amount:formatUnits(amount,a.decimals),destination,source:wallet.address,
    fee_cap:formatUnits(cap,network.native_decimals),fee_currency:network.native_symbol};
  }
- async function quote(merchant,user,body,scheduledPayout=null,fundingDeadline=Infinity,useLatest=true){
+ function walletSwapInvalid(swap,asset,amount,destination){
+  return networks[asset.network].family!=='evm' || swap.to!==destination ||
+   typeof swap.data!=='string' || !/^0x(?:[0-9a-f]{2}){1,14999}$/i.test(swap.data) || BigInt(swap.value)!==amount;
+ }
+ async function quote(merchant,user,body,scheduledPayout=null,fundingDeadline=Infinity,useLatest=true,swap){
   let {a,driver,amount,destination}=await withdrawalTerms(body);
+  if(swap && (a.contract || walletSwapInvalid(swap,a,amount,destination))) throw failure(409,'Invalid managed swap transaction');
   const quoteId='wq_'+randomUUID();
   const payout=scheduledPayout===null && isNativeQie(a) && payoutContract
    ? {contract:payoutContract,executionId:quoteId} : scheduledPayout;
   return withDatabaseLease(db,`account:${merchant}:${a.network}`,async()=>{
    await ensureAvailable(merchant,a.network);await checkFunding(merchant,a.network);const wallet=await sourceWallet(merchant,a,destination,body.source_address);
+   if(swap && swap.from!==wallet.address) throw failure(409,'The assigned wallet changed. Get a fresh swap quote.');
    if(body.send_all&&!driver.maximumWithdrawal)throw failure(503,'Max is unavailable for this network');
-   const prepared=body.send_all?await driver.maximumWithdrawal({wallet,asset:a,destination,payout,useLatest}):await driver.prepareWithdrawal({wallet,asset:a,amount,destination,payout,useLatest});
+   const prepared=body.send_all?await driver.maximumWithdrawal({wallet,asset:a,destination,payout,useLatest}):await driver.prepareWithdrawal({wallet,asset:a,amount,destination,payout,useLatest,swap});
    if(body.send_all){if(typeof prepared.amount!=='bigint'||prepared.amount<=0n)throw failure(409,'No confirmed balance remains after network fees');amount=prepared.amount;}
-   const q={id:quoteId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,asset_config:config(a,payout),amount_units:amount.toString(),source:wallet.address,destination,fee_units:prepared.networkFee.toString(),rent_units:(prepared.rentReserve||0n).toString(),created_at:new Date(now()).toISOString(),expires_at:new Date(Math.min(now()+120000,fundingDeadline)).toISOString()};
+   const q={id:quoteId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,asset_config:swap?JSON.stringify({...JSON.parse(config(a,payout)),swap}):config(a,payout),amount_units:amount.toString(),source:wallet.address,destination,fee_units:prepared.networkFee.toString(),rent_units:(prepared.rentReserve||0n).toString(),created_at:new Date(now()).toISOString(),expires_at:new Date(Math.min(now()+120000,fundingDeadline)).toISOString()};
    await db.prepare('INSERT INTO withdrawal_quotes VALUES(@id,@merchant_id,@user_id,@asset_id,@network,@asset_config,@amount_units,@source,@destination,@fee_units,@rent_units,@created_at,@expires_at)').run(q);
    return quoteView(q);
   });
@@ -126,13 +132,14 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(now()>=Date.parse(q.expires_at))throw failure(409,'The quote expired. Review a new fee estimate before confirming.');
    const a=assetFor(q.asset_id), route=JSON.parse(q.asset_config);
    const payout=route.payout_contract ? {contract:route.payout_contract,executionId} : undefined;
-   if(config(a,payout)!==q.asset_config || (payout && (!isNativeQie(a) || payout.contract!==payoutContract)))
+   const {swap,...savedConfig}=route;
+   if(config(a,payout)!==JSON.stringify(savedConfig) || (swap && (a.contract || swap.from!==q.source || walletSwapInvalid(swap,a,BigInt(q.amount_units),q.destination))) || (payout && (!isNativeQie(a) || payout.contract!==payoutContract)))
     throw failure(409,'Transfer configuration changed. Review a new withdrawal quote.');
    await ensureAvailable(merchant,a.network);await checkFunding(merchant,a.network);const wallet=await account(merchant,a.network,q.source);
    if(wallet.address!==q.source)throw failure(409,'The assigned wallet changed. Review a new quote.');
    const driver=adapter(a),amount=BigInt(q.amount_units);
    await assertDatabaseLease();
-   const prepared=await driver.prepareWithdrawal({wallet,asset:a,amount,destination:q.destination,payout,useLatest:executionId===quoteId,secret:await wallet.secret()});
+   const prepared=await driver.prepareWithdrawal({wallet,asset:a,amount,destination:q.destination,payout,swap,useLatest:executionId===quoteId,secret:await wallet.secret()});
    if(prepared.networkFee>BigInt(q.fee_units)||(prepared.rentReserve||0n)>BigInt(q.rent_units))throw failure(409,'Fees increased. Review a new estimate before confirming.');
    if(!prepared.raw||!prepared.hash)throw failure(503,'The network could not prepare the withdrawal');
    await assertDatabaseLease();
