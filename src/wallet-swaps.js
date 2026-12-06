@@ -187,10 +187,15 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         };
     }
 
+    function managedProviders(from,to) {
+        if (!withdrawals || from.contract || !chainEnabled(from.network)) return [];
+        return providersFor(from,to).filter(provider => provider === '1inch' || provider === 'SwapKit');
+    }
+
     app.get(path,requireSession,(_req,res) => {
         const routes = catalog.flatMap(from => catalog.flatMap(to => {
             const providers = providersFor(from,to);
-            const managed = Boolean(withdrawals && !from.contract && providers.includes('SwapKit'));
+            const managed = managedProviders(from,to).length > 0;
             return providers.length ? [{from:from.id,to:to.id,provider:providers.join(' / '),...(managed ? {managed} : {})}] : [];
         }));
         const tokens = Object.fromEntries(catalog.map(asset => [asset.id,{
@@ -201,19 +206,37 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
 
     app.post(path + '/managed-quote',requireSession,async (req,res) => {
         const from = catalog.find(asset => asset.id === req.body.from), to = catalog.find(asset => asset.id === req.body.to);
-        if (!withdrawals || !from || !to || from.contract || !providersFor(from,to).includes('SwapKit'))
-            throw failure(409,'No Fatropay wallet swap is available for this pair.');
+        const providers = from && to ? managedProviders(from,to) : [];
+        if (!providers.length) throw failure(409,'No Fatropay wallet swap is available for this pair.');
         const amount = amountUnits(req.body.amount,from);
-        const wallet = (await accountFor(req.merchant.id,from.network)).address;
-        const quote = await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now});
-        const transfer = await withdrawals.quote(req.merchant.id,req.session.user_id,{
-            asset_id:from.id, amount:formatUnits(amount,from.decimals), destination:quote.tx.to, source_address:wallet
-        },false,quote.expires_at,true,quote.tx);
-        res.set('Cache-Control','no-store').json({
-            provider:'SwapKit', amount:transfer.amount, estimated:quote.estimated, minimum:quote.minimum,
-            slippage_bps:bps, expires_at:Date.parse(transfer.expires_at), destination:quote.destination,
-            fee:transfer.maximum_network_fee + ' ' + transfer.fee_currency, quote_id:transfer.id
+        const wallet = getAddress((await accountFor(req.merchant.id,from.network)).address);
+        const results = await Promise.allSettled(providers.map(async provider => ({
+            provider, quote:provider === '1inch' ? await classicQuote(from,to,wallet,amount)
+                : await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now})
+        })));
+        const candidates = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+        candidates.sort((a,b) => {
+            const left = amountUnits(a.quote.minimum,to), right = amountUnits(b.quote.minimum,to);
+            return left === right ? 0 : left > right ? -1 : 1;
         });
+        let lastError = results.find(result => result.status === 'rejected')?.reason;
+        for (const {provider,quote} of candidates) {
+            if (quote.expires_at <= now()) continue;
+            try {
+                const transfer = await withdrawals.quote(req.merchant.id,req.session.user_id,{
+                    asset_id:from.id, amount:formatUnits(amount,from.decimals), destination:quote.tx.to, source_address:wallet
+                },false,quote.expires_at,true,quote.tx);
+                return res.set('Cache-Control','no-store').json({
+                    provider, amount:transfer.amount, estimated:quote.estimated, minimum:quote.minimum,
+                    slippage_bps:bps, expires_at:Date.parse(transfer.expires_at), destination:quote.destination,
+                    fee:transfer.maximum_network_fee + ' ' + transfer.fee_currency, quote_id:transfer.id
+                });
+            } catch (error) {
+                if (!error.status) throw error;
+                lastError = error;
+            }
+        }
+        throw lastError || failure(409,'The quotes expired. Get a fresh quote.');
     });
 
     app.post(path + '/quote',requireSession,async (req,res) => {

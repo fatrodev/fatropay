@@ -374,3 +374,39 @@ test('managed SwapKit quotes use the assigned wallet and preserve reviewed calld
     assert.equal(quote.destination,assigned);
     assert.equal(quote.fee,'0.001 ETH');
 });
+
+test('managed 1inch quotes use the Fatropay wallet and reject cross-chain or token input', async () => {
+    const assigned = getAddress(wallet);
+    const amount = '30000000000000000';
+    const expected = '100000000', minimum = '99000000';
+    const data = abi.encodeFunctionData('swap',[vault,[ether,usdc,vault,assigned,amount,minimum,0n],'0x01']);
+    const calls = [];
+    const app = setup(async (url, options) => {
+        const {pathname,searchParams} = new URL(url);
+        calls.push(pathname);
+        assert.equal(options.headers.Authorization,'Bearer test-key');
+        assert.equal(searchParams.get('amount'),amount);
+        if (pathname.endsWith('/quote')) return Response.json({dstAmount:expected});
+        assert.equal(searchParams.get('from'),assigned);
+        assert.equal(searchParams.get('receiver'),assigned);
+        assert.equal(searchParams.get('minReturn'),minimum);
+        return Response.json({dstAmount:expected,tx:{from:assigned,to:classicRouter,value:amount,data}});
+    }, {
+        accountFor:async () => ({address:assigned}),
+        withdrawals:{async quote(_merchant,_user,body,_payout,expires,_latest,swap) {
+            assert.equal(body.source_address,assigned);
+            assert.equal(swap.data,data);
+            return {id:'managed-review',amount:body.amount,expires_at:new Date(expires).toISOString(),
+                maximum_network_fee:'0.001',fee_currency:'ETH'};
+        }}
+    });
+    const pair = {from:'ethereum:ETH',to:'ethereum:USDC',amount:'0.03'};
+    assert.ok((await app.catalog()).routes.some(route=>route.from===pair.from && route.to===pair.to && route.managed));
+    const quote = await app.managedQuote({...pair,wallet:vault});
+    assert.equal(quote.provider,'1inch');
+    assert.equal(quote.destination,assigned);
+    assert.equal(quote.quote_id,'managed-review');
+    await assert.rejects(app.managedQuote({...pair,from:'solana:SOL'}),{status:409});
+    await assert.rejects(app.managedQuote({...pair,from:'ethereum:USDC',to:'ethereum:ETH'}),{status:409});
+    assert.deepEqual(calls,['/swap/v6.1/1/quote','/swap/v6.1/1/swap']);
+});

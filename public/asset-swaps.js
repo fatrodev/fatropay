@@ -31,11 +31,15 @@ function walletRoute(from,to) { return walletRoutes.get(from?.id + '>' + to?.id)
 
 function isManaged(route) { return route === 'managed' || route === 'exchange'; }
 
+function exchangeRoute(from,to) {
+    return exchangeEnabled && from.exchangeAvailable !== false && to.exchangeAvailable !== false;
+}
+
 function routeFor(from,to) {
     if (!from || !to || from === to) return null;
     if (from.dexOnly || to.dexOnly) return from.dexSymbol && to.dexSymbol ? 'QIEDEX' : null;
     if (managedRoutes.has(from.id + '>' + to.id)) return 'managed';
-    return exchangeEnabled && from.exchangeAvailable !== false && to.exchangeAvailable !== false ? 'exchange' : walletRoute(from,to);
+    return exchangeRoute(from,to) ? 'exchange' : walletRoute(from,to);
 }
 
 function assetFor(id) { return listing.find(asset => asset.id === id); }
@@ -176,19 +180,39 @@ get('max').onclick = () => void run(async () => {
     status.textContent = 'Leave enough native currency for network fees.';
 },get('max'));
 
+function quoteAmount(quote, decimals) {
+    const [whole,fraction = ''] = (quote.minimum || quote.estimate).split('.');
+    return BigInt(whole + fraction.padEnd(decimals,'0').slice(0,decimals));
+}
+
+async function fatropayQuote(from,to,amount,route) {
+    const options = {method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})};
+    const exchange = () => api('/asset-swaps/quote',options);
+    if (route === 'exchange') return {route,quote:await exchange()};
+    const managed = api('/wallet-swaps/managed-quote',options);
+    if (!exchangeRoute(from,to)) return {route,quote:await managed};
+    const [direct,provider] = await Promise.allSettled([managed,exchange()]);
+    const now = Date.now();
+    const directQuote = direct.status === 'fulfilled' && direct.value.expires_at > now ? direct.value : null;
+    const exchangeQuote = provider.status === 'fulfilled' && provider.value.expires_at > now ? provider.value : null;
+    const decimals = walletTokens[to.id].decimals;
+    if (directQuote && (!exchangeQuote || exchangeQuote.floating ||
+        quoteAmount(directQuote,decimals) >= quoteAmount(exchangeQuote,decimals))) return {route,quote:directQuote};
+    if (exchangeQuote) return {route:'exchange',quote:exchangeQuote};
+    throw provider.reason || direct.reason || Error('The quotes expired. Get a fresh quote.');
+}
+
 function getQuote(button,connected = false) {
     void run(async request => {
         clearReview();
         const from = assetFor(get('from').value), to = assetFor(get('to').value), amount = get('amount').value;
-        const route = connected ? walletRoute(from,to) : routeFor(from,to);
+        let route = connected ? walletRoute(from,to) : routeFor(from,to);
         if (!route) return;
         status.textContent = isManaged(route) ? 'Checking live swap availability…' : 'Connect your wallet to get a live quote…';
-        const quote = route === 'exchange'
-            ? await api('/asset-swaps/quote',{method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})})
-            : route === 'managed'
-                ? await api('/wallet-swaps/managed-quote',{method:'POST',body:JSON.stringify({from:from.id,to:to.id,amount})})
-                : route === 'QIEDEX' ? await quoteQieSwap(from.dexSymbol,to.dexSymbol,amount)
-                : await quoteWalletSwap(from.id,to.id,amount,walletTokens[from.id]);
+        let quote;
+        if (isManaged(route)) ({route,quote} = await fatropayQuote(from,to,amount,route));
+        else if (route === 'QIEDEX') quote = await quoteQieSwap(from.dexSymbol,to.dexSymbol,amount);
+        else quote = await quoteWalletSwap(from.id,to.id,amount,walletTokens[from.id]);
         if (!quote) { status.textContent = ''; return; }
         if (request !== version || !modal.open || from.id !== get('from').value || to.id !== get('to').value || amount !== get('amount').value) return;
         const estimate = quote.estimated || quote.estimate;
