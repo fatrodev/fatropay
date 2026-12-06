@@ -86,6 +86,9 @@ export function postgresPool(connectionString = process.env.DATABASE_URL) {
     const url = new URL(connectionString);
     if (!['postgres:', 'postgresql:'].includes(url.protocol))
         throw Error('DATABASE_URL must be a Postgres connection string');
+    // Serverless instances share Supabase's transaction pool instead of reserving server connections.
+    if (process.env.VERCEL === '1' && url.hostname.endsWith('.pooler.supabase.com') &&
+        (!url.port || url.port === '5432')) url.port = '6543';
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     // Parse SSL options explicitly: never let URL sslmode override certificate verification.
     for (const key of ['sslmode', 'sslcert', 'sslkey', 'sslrootcert'])

@@ -14,6 +14,27 @@ test('Postgres statements bind values, preserve literals and target the private 
     assert.equal(pool.options.max, 3);
     pool.end();
 });
+test('Vercel uses Supabase transaction pooling and keeps the same database and TLS settings', async t => {
+    const previous = process.env.VERCEL;
+    process.env.VERCEL = '1';
+    t.after(() => {
+        if (previous === undefined) delete process.env.VERCEL;
+        else process.env.VERCEL = previous;
+    });
+    for (const [host, port, expected] of [
+        ['aws-0-test.pooler.supabase.com', '5432', '6543'],
+        ['aws-0-test.pooler.supabase.com', '6543', '6543'],
+        ['db.example.com', '5432', '5432']
+    ]) {
+        const pool = postgresPool('postgresql://test:password@' + host + ':' + port + '/postgres');
+        const url = new URL(pool.options.connectionString);
+        assert.equal(url.hostname, host);
+        assert.equal(url.port, expected);
+        assert.equal(url.username, 'test');
+        assert.equal(pool.options.ssl.rejectUnauthorized, true);
+        await pool.end();
+    }
+});
 test('Postgres transactions share one connection, commit together and roll back on error', async () => {
     const log = [];
     const connection = { query: async (sql) => { log.push(sql); return { rows: [{ id: 'p' }], rowCount: 1 }; }, release: () => log.push('release') };
