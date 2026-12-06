@@ -7,7 +7,7 @@ const networks = {
 
 export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract}) {
     let catalog, expires = 0;
-    async function request(path, options) {
+    async function request(path, options, rejection) {
         let response;
         try {
             response = await fetcher('https://api.simpleswap.io/v3' + path,{
@@ -15,8 +15,11 @@ export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract})
                 redirect:'error',signal:AbortSignal.timeout(6000)
             });
         } catch { throw failure(503,'SimpleSwap is unavailable.'); }
-        if ([400,404,409,422].includes(response.status))
-            throw failure(409,'SimpleSwap has no fixed quote for this pair and amount.');
+        if ([400,404,409,422].includes(response.status)) {
+            const operation = options?.method === 'POST' ? 'create exchange' : path.split('?')[0];
+            console.warn('SimpleSwap rejected ' + operation + ': HTTP ' + response.status);
+            throw failure(409,rejection?.[response.status] || 'SimpleSwap could not complete this request.');
+        }
         if (!response.ok) throw failure(503,'SimpleSwap is unavailable.');
         const body = await response.json().catch(() => null);
         if (body?.result == null) throw failure(503,'SimpleSwap returned an invalid response.');
@@ -48,7 +51,10 @@ export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract})
         async quote(from,to,amount) {
             const pair = await pairFor(from,to);
             const [rate, range] = await Promise.all([
-                request('/estimates?' + new URLSearchParams({...pair,amount})),
+                request('/estimates?' + new URLSearchParams({...pair,amount}), undefined, {
+                    404:'SimpleSwap has no fixed-rate route for this token and network pair.',
+                    422:'This amount is outside SimpleSwap’s fixed-rate range for the selected pair.'
+                }),
                 request('/ranges?' + new URLSearchParams(pair)).catch(() => null)
             ]);
             const validUntil = Date.parse(rate.validUntil);
@@ -62,7 +68,12 @@ export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract})
             if (!rateId) throw failure(409,'Get a fresh SimpleSwap quote.');
             const order = await request('/exchanges',{method:'POST',body:JSON.stringify({
                 ...pair,amount,addressTo:payout,userRefundAddress:refund,rateId
-            })});
+            })}, {
+                400:'SimpleSwap rejected the exchange details. No funds were sent.',
+                404:'SimpleSwap could not create an exchange for this pair. Get a fresh quote.',
+                409:'SimpleSwap could not use this quote to create an order. Get a fresh quote.',
+                422:'SimpleSwap rejected this amount when creating the exchange. No funds were sent.'
+            });
             if (['tickerFrom','networkFrom','tickerTo','networkTo'].some(key => order[key] !== pair[key]) ||
                 order.type !== 'fixed' || order.status !== 'waiting' || order.extraIdTo || order.userRefundExtraId)
                 throw failure(503,'The exchange returned inconsistent terms. No funds were sent.');
