@@ -388,10 +388,11 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             }
             return row;
         }));
-        const complete = data.every(a => a.reference_value_usd !== null);
+        const valued = data.filter(asset => Number.isFinite(asset.reference_value_usd));
+        const complete = valued.length === data.length;
         return { address: wallet.address, chain_id: chainId, network: networkLabel, testnet, wallets: await Promise.all(activeNetworks.map(async (n) => ({ ...n, address: await assignedWallet(merchantId, n.id) }))), custody: 'server-managed',
             valuation: testnet ? 'Sample USD valuation for test assets.' : 'Estimated USD market value. Actual settlement amounts and network fees are denominated in the asset’s native units.',
-            reference_total_usd: complete ? data.reduce((sum, a) => sum + a.reference_value_usd, 0) : null,
+            reference_total_usd: complete || valued.length ? valued.reduce((sum, asset) => sum + asset.reference_value_usd, 0) : null,
             valuation_complete: complete, assets: data };
     }
     app.get('/api/v1/wallet/receive-balance/:asset', requireSession, async (req,res) => {

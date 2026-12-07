@@ -307,10 +307,13 @@ async function refreshReceivingAsset() {
     const asset = lastWallet?.assets.find(item => item.id === assetId);
     if (!asset || (asset.balance === result.balance && asset.available_balance === result.available_balance)) return;
     Object.assign(asset,result,{error:null});
-    asset.reference_value_usd = Number.isFinite(asset.price_usd) ? Number(asset.balance)*asset.price_usd : null;
-    lastWallet.valuation_complete = lastWallet.assets.every(item => item.reference_value_usd !== null);
-    lastWallet.reference_total_usd = lastWallet.valuation_complete
-      ? lastWallet.assets.reduce((total,item) => total+item.reference_value_usd,0) : null;
+    const balance = asset.balance === null ? NaN : Number(asset.balance);
+    const value = balance === 0 ? 0 : Number.isFinite(asset.price_usd) ? balance * asset.price_usd : NaN;
+    asset.reference_value_usd = Number.isFinite(value) ? value : null;
+    const valued = lastWallet.assets.filter(item => Number.isFinite(item.reference_value_usd));
+    lastWallet.valuation_complete = valued.length === lastWallet.assets.length;
+    lastWallet.reference_total_usd = valued.length
+      ? valued.reduce((total,item) => total+item.reference_value_usd,0) : null;
     renderWallet(lastWallet);
   } catch {} finally { receiveRefresh = false; }
 }

@@ -319,7 +319,7 @@ test('wallet prices and valuations include native BTC and BNB alongside ETH', as
         node.fund(addresses.bitcoin, 0.01, 3);
         const funded = (await request('/api/v1/wallet', m.api_key)).body;
         assert.equal(funded.valuation_complete, false);
-        assert.equal(funded.reference_total_usd, null);
+        assert.equal(funded.reference_total_usd, 3500);
         assert.equal(funded.assets.find(a => a.symbol === 'ETH').reference_value_usd, 2000);
         assert.equal(funded.assets.find(a => a.symbol === 'BNB').reference_value_usd, 1200);
         assert.equal(funded.assets.find(a => a.symbol === 'BTC').price_usd, 30000);

@@ -77,7 +77,7 @@ test('USDC precision, currency-aware idempotency, account isolation and true wal
         assert.equal(wallet.assets.find(a => a.symbol === 'USDC').confirmed_balance, '10.0');
         assert.equal(wallet.assets.find(a => a.symbol === 'ETH').reference_value_usd, 200);
         assert.equal(wallet.assets.find(a => a.symbol === 'USDC').reference_value_usd, 12);
-        assert.equal(wallet.reference_total_usd, null);
+        assert.equal(wallet.reference_total_usd, 212);
         assert.equal(wallet.valuation_complete, false);
         assert.ok(wallet.assets.filter(a => a.network === 'ethereum').every(a => a.logo && a.price_usd));
         const stored = await db.prepare('SELECT * FROM account_wallets WHERE merchant_id=?').get(m.id);

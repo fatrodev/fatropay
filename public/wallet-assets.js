@@ -41,7 +41,7 @@ function element(tag, text, className) {
 function renderBalances(wallet, expanded, {hidden = false, open} = {}) {
   $('#portfolio').textContent = hidden ? '••••••' : usd(wallet.reference_total_usd);
   const unavailable = wallet.assets.some(asset => asset.balance === null);
-  $('#wallet-status').textContent = unavailable ? 'Some balances could not be loaded. See each asset for details.' : wallet.valuation_complete ? 'Balances updated · estimated USD value' : 'Balances updated · some market prices unavailable';
+  $('#wallet-status').textContent = unavailable ? 'Some balances could not be loaded. See each asset for details.' : wallet.valuation_complete ? 'Balances updated · estimated USD value' : 'Estimated USD value · some market prices unavailable';
   const sorted=open?FatropayAssets.group(wallet.assets):FatropayAssets.sort(wallet.assets),visible=expanded?sorted:sorted.slice(0,4);
   $('#asset-count').textContent=visible.length+' of '+sorted.length+(open?' tokens':' assets');
   $('#assets-more').hidden=sorted.length<=4;
