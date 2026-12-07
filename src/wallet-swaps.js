@@ -40,7 +40,7 @@ const thorAsset = asset => {
 const bps = 100;
 const sameAddress = (a,b) => typeof a === 'string' && a.toLowerCase() === b?.toLowerCase();
 
-export function installWalletSwaps(app, {requireSession, authorizeTransaction, withdrawals, keys, enabled, assets, chainEnabled, accountFor, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now, fetcher = fetch}) {
+export function installWalletSwaps(app, {requireSession, authorizeTransaction, withdrawals, keys, enabled, assets, chainEnabled, accountFor, oneInchApiKey, uniswapApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now, fetcher = fetch}) {
     const path = '/api/v1/wallet-swaps';
     const cowContext = req => 'cow-swap-submit:' + req.session.token_hash;
     const review = connectedSwapAuthorization(app, { route:path, requireSession, authorizeTransaction, keys, now,
@@ -58,6 +58,7 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         if (from.chain_id === to.chain_id && classicChains.has(from.chain_id)) {
             return [
                 ...(oneInchApiKey ? ['1inch'] : []),
+                ...(uniswapApiKey && [1,56].includes(from.chain_id) && !from.contract && chainEnabled(from.network) ? ['Uniswap'] : []),
                 ...(zeroXApiKey && rpc && chainEnabled(from.network) ? ['0x'] : []),
                 ...(rangoApiKey && chainEnabled(from.network) ? ['Rango'] : []),
                 ...(swapKitApiKey && chainEnabled(from.network) ? ['SwapKit'] : []),
@@ -79,7 +80,15 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
                 ...(body ? {method:'POST',body:JSON.stringify(body),headers:{...headers,'Content-Type':'application/json'}} : {headers}),
                 redirect:'error', signal:AbortSignal.timeout(7000)
             });
-            if ([400,404,409,422].includes(response.status)) throw failure(409,provider + ' has no live route for this pair and amount.');
+            if ([400,404,409,422].includes(response.status)) {
+                if (provider === 'SwapKit' && url === 'https://api.swapkit.dev/v3/swap') {
+                    const detail = await response.json().catch(() => null);
+                    const reason = [detail?.message,detail?.error,detail?.error?.message].find(value => typeof value === 'string');
+                    if (/insufficient balance|not enough (?:balance|funds)/i.test(reason || ''))
+                        throw Object.assign(failure(409,'The source wallet does not have enough funds to build the swap.'),{code:'SWAPKIT_BALANCE'});
+                }
+                throw failure(409,provider + ' has no live route for this pair and amount.');
+            }
             if (!response.ok) throw Error();
             const data = await response.json();
             if (!data || !['object','string'].includes(typeof data)) throw Error();
@@ -149,7 +158,7 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         };
     }
 
-    async function classicQuote(from,to,wallet,amount) {
+    async function classicQuote(from,to,wallet,amount,allowEstimate = false) {
         const url = 'https://api.1inch.com/swap/v6.1/' + from.chain_id;
         const headers = {Authorization:'Bearer ' + oneInchApiKey};
         const params = {src:from.contract || native,dst:to.contract || native,amount:String(amount)};
@@ -157,9 +166,16 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         if (!positive(quote.dstAmount)) throw failure(503,'1inch returned an invalid quote.');
         const floor = BigInt(quote.dstAmount) * BigInt(10000 - bps) / 10000n;
         if (floor <= 0n) throw failure(409,'This amount is below the minimum transferable amount.');
-        const swap = await request(url + '/swap','1inch',{
-            ...params,from:wallet,receiver:wallet,minReturn:String(floor),disableEstimate:'true'
-        },headers);
+        let swap;
+        try {
+            swap = await request(url + '/swap','1inch',{
+                ...params,from:wallet,receiver:wallet,minReturn:String(floor),disableEstimate:'true'
+            },headers);
+        } catch (error) {
+            if (!allowEstimate || !error.status) throw error;
+            return {estimated:formatUnits(quote.dstAmount,to.decimals),expires_at:now()+45000,estimate_only:true,
+                unavailable_reason:'1inch could not prepare this transaction. Get a fresh quote when ready to swap.'};
+        }
         return verifyClassic(from,to,wallet,amount,swap,floor);
     }
 
@@ -187,9 +203,27 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         };
     }
 
+    async function uniswapEstimate(from,to,wallet,amount) {
+        const tokenIn = from.contract || ZeroAddress, tokenOut = to.contract || ZeroAddress;
+        const response = await request('https://trade-api.gateway.uniswap.org/v1/quote','Uniswap',null,
+            {'x-api-key':uniswapApiKey},{
+                swapper:wallet, tokenIn, tokenOut, tokenInChainId:from.chain_id, tokenOutChainId:to.chain_id,
+                amount:String(amount), type:'EXACT_INPUT', slippageTolerance:bps/100
+            });
+        const quote = response.quote;
+        if (response.routing !== 'CLASSIC' || quote?.chainId !== from.chain_id ||
+            !sameAddress(quote.input?.token,tokenIn) || quote.input.amount !== String(amount) ||
+            !sameAddress(quote.output?.token,tokenOut) || !sameAddress(quote.output.recipient,wallet) ||
+            !positive(quote.output.amount)) throw failure(409,'Uniswap did not return a usable estimate.');
+        const gasUsd = Number(quote.gasFeeUSD);
+        return {estimated:formatUnits(quote.output.amount,to.decimals), expires_at:now()+45000, estimate_only:true,
+            ...(quote.gasFeeUSD != null && Number.isFinite(gasUsd) && gasUsd >= 0 ? {gas_usd:gasUsd} : {}),
+            unavailable_reason:'Uniswap estimate. Execution is unavailable in Fatropay.'};
+    }
+
     function managedProviders(from,to) {
         if (!withdrawals || from.contract || !chainEnabled(from.network)) return [];
-        return providersFor(from,to).filter(provider => provider === '1inch' || provider === 'SwapKit');
+        return providersFor(from,to).filter(provider => provider === '1inch' || provider === 'SwapKit' || provider === 'Uniswap');
     }
 
     app.get(path,requireSession,(_req,res) => {
@@ -211,31 +245,42 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         const amount = amountUnits(req.body.amount,from);
         const wallet = getAddress((await accountFor(req.merchant.id,from.network)).address);
         const results = await Promise.allSettled(providers.map(async provider => ({
-            provider, quote:provider === '1inch' ? await classicQuote(from,to,wallet,amount)
-                : await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now})
+            provider, quote:provider === '1inch' ? await classicQuote(from,to,wallet,amount,true)
+                : provider === 'Uniswap' ? await uniswapEstimate(from,to,wallet,amount)
+                : await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now,allowEstimate:true})
         })));
         const candidates = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+        const uniswap = candidates.find(candidate => candidate.provider === 'Uniswap')?.quote;
+        const comparison = uniswap ? {uniswap_estimate:uniswap.estimated,uniswap_gas_usd:uniswap.gas_usd,uniswap_expires_at:uniswap.expires_at} : {};
         candidates.sort((a,b) => {
-            const left = amountUnits(a.quote.minimum,to), right = amountUnits(b.quote.minimum,to);
+            const left = amountUnits(a.quote.minimum || a.quote.estimated,to), right = amountUnits(b.quote.minimum || b.quote.estimated,to);
             return left === right ? 0 : left > right ? -1 : 1;
         });
-        let lastError = results.find(result => result.status === 'rejected')?.reason;
+        let lastError = results.find(result => result.status === 'rejected')?.reason, estimate;
         for (const {provider,quote} of candidates) {
             if (quote.expires_at <= now()) continue;
+            const display = {...comparison,provider,amount:formatUnits(amount,from.decimals),estimated:quote.estimated,expires_at:quote.expires_at};
+            if (quote.estimate_only) {
+                estimate ||= {...display,estimate_only:true,unavailable_reason:quote.unavailable_reason};
+                continue;
+            }
             try {
                 const transfer = await withdrawals.quote(req.merchant.id,req.session.user_id,{
                     asset_id:from.id, amount:formatUnits(amount,from.decimals), destination:quote.tx.to, source_address:wallet
                 },false,quote.expires_at,true,quote.tx);
                 return res.set('Cache-Control','no-store').json({
-                    provider, amount:transfer.amount, estimated:quote.estimated, minimum:quote.minimum,
+                    ...comparison, provider, amount:transfer.amount, estimated:quote.estimated, minimum:quote.minimum,
                     slippage_bps:bps, expires_at:Date.parse(transfer.expires_at), destination:quote.destination,
                     fee:transfer.maximum_network_fee + ' ' + transfer.fee_currency, quote_id:transfer.id
                 });
             } catch (error) {
-                if (!error.status) throw error;
+                if (!error.status) console.warn('Managed swap preparation failed:',error.code || error.name);
+                estimate ||= {...display,estimate_only:true,unavailable_reason:error.status && error.status < 500 ?
+                    error.message : 'Transaction preparation is unavailable. Get a fresh quote when ready to swap.'};
                 lastError = error;
             }
         }
+        if (estimate?.expires_at > now()) return res.set('Cache-Control','no-store').json(estimate);
         throw lastError || failure(409,'The quotes expired. Get a fresh quote.');
     });
 
@@ -249,22 +294,27 @@ export function installWalletSwaps(app, {requireSession, authorizeTransaction, w
         const amount = amountUnits(req.body.amount,from);
         const results = await Promise.allSettled(providers.map(async provider => {
             const quote = provider === 'THORChain' ? await thorQuote(req,from,to,wallet,amount)
+                : provider === 'Uniswap' ? await uniswapEstimate(from,to,wallet,amount)
                 : provider === '0x' ? await zeroXSwap({from,to,wallet,amount,bps,apiKey:zeroXApiKey,rpc,request,tokenApproval,now})
                 : provider === 'Rango' ? await rangoSwap({from,to,wallet,amount,bps,apiKey:rangoApiKey,request,tokenApproval,now})
-                : provider === 'SwapKit' ? await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now})
+                : provider === 'SwapKit' ? await swapKitSwap({from,to,wallet,amount,bps,apiKey:swapKitApiKey,request,verifyClassic,now,allowEstimate:true})
                 : provider === 'SWFT Bridgers' ? await bridgersSwap({from,to,wallet,amount,bps,sourceFlag:bridgersSourceFlag,
                     payout:(await accountFor(req.merchant.id,to.network)).address,request,tokenApproval,now})
                 : provider === 'CoW Swap' ? await cowSwap({from,to,wallet,amount,bps,request,tokenApproval,now})
                 : provider === 'LiquidMesh' ? await liquidMeshSwap({from,to,wallet,amount,bps,apiKey:liquidMeshApiKey,seed:liquidMeshSigningKey,request,tokenApproval,now})
-                : await classicQuote(from,to,wallet,amount);
+                : await classicQuote(from,to,wallet,amount,true);
             return {provider,quote};
         }));
         const candidates = results.flatMap(result => result.status === 'fulfilled' && result.value.quote.expires_at > now()
             ? [result.value] : []);
         if (!candidates.length)
             throw results.find(result => result.status === 'rejected')?.reason || failure(409,'Get a fresh swap quote.');
-        const {provider,quote} = candidates.reduce((best,next) =>
-            amountUnits(next.quote.minimum,to) > amountUnits(best.quote.minimum,to) ? next : best);
+        const executable = candidates.filter(candidate => !candidate.quote.estimate_only);
+        const {provider,quote} = (executable.length ? executable : candidates).reduce((best,next) =>
+            amountUnits(next.quote.minimum || next.quote.estimated,to) > amountUnits(best.quote.minimum || best.quote.estimated,to) ? next : best);
+        if (quote.estimate_only) return res.set('Cache-Control','no-store').json({
+            ...quote,provider,amount:formatUnits(amount,from.decimals)
+        });
         res.set('Cache-Control','no-store').json(review(req, {
             ...quote, provider, chain_id:from.chain_id, cross_chain:quote.cross_chain || provider === 'THORChain',
             explorer:networks[from.network].explorer.replace(/address\/$/,'tx/'),

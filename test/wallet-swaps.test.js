@@ -338,6 +338,7 @@ test('Swaps.xyz binds the provider order to both wallets and tracks the deposit 
 
 test('managed SwapKit quotes use the assigned wallet and preserve reviewed calldata', async () => {
     const assigned = getAddress(wallet);
+    let canBuild = true;
     const amount = '30000000000000000';
     const route = {
         sellAsset:'ETH.ETH', buyAsset:'ETH.USDC-' + usdc, sellAmount:'0.03',
@@ -348,6 +349,8 @@ test('managed SwapKit quotes use the assigned wallet and preserve reviewed calld
         const body = JSON.parse(options.body);
         assert.equal(body.sourceAddress,assigned);
         assert.equal(body.destinationAddress,assigned);
+        if (url.endsWith('/swap') && !canBuild)
+            return Response.json({message:'Cannot build transaction. Insufficient balance for asset ETH.ETH'},{status:400});
         return Response.json(url.endsWith('/quote') ? {routes:[route]} :
             {...route,txType:'EVM',tx:{from:wallet,to:classicRouter,value:amount,data}});
     }, {
@@ -373,6 +376,11 @@ test('managed SwapKit quotes use the assigned wallet and preserve reviewed calld
     assert.equal(quote.quote_id,'managed-review');
     assert.equal(quote.destination,assigned);
     assert.equal(quote.fee,'0.001 ETH');
+    canBuild = false;
+    const estimate = await app.managedQuote({...pair,amount:'0.03'});
+    assert.equal(estimate.estimate_only,true);
+    assert.equal(estimate.quote_id,undefined);
+    assert.match(estimate.unavailable_reason,/Not enough ETH.*network fees/);
 });
 
 test('managed 1inch quotes use the Fatropay wallet and reject cross-chain or token input', async () => {
@@ -381,6 +389,7 @@ test('managed 1inch quotes use the Fatropay wallet and reject cross-chain or tok
     const expected = '100000000', minimum = '99000000';
     const data = abi.encodeFunctionData('swap',[vault,[ether,usdc,vault,assigned,amount,minimum,0n],'0x01']);
     const calls = [];
+    let canFund = true, canBuild = true;
     const app = setup(async (url, options) => {
         const {pathname,searchParams} = new URL(url);
         calls.push(pathname);
@@ -390,12 +399,14 @@ test('managed 1inch quotes use the Fatropay wallet and reject cross-chain or tok
         assert.equal(searchParams.get('from'),assigned);
         assert.equal(searchParams.get('receiver'),assigned);
         assert.equal(searchParams.get('minReturn'),minimum);
-        return Response.json({dstAmount:expected,tx:{from:assigned,to:classicRouter,value:amount,data}});
+        return canBuild ? Response.json({dstAmount:expected,tx:{from:assigned,to:classicRouter,value:amount,data}}) :
+            Response.json({}, {status:400});
     }, {
         accountFor:async () => ({address:assigned}),
         withdrawals:{async quote(_merchant,_user,body,_payout,expires,_latest,swap) {
             assert.equal(body.source_address,assigned);
             assert.equal(swap.data,data);
+            if (!canFund) throw Object.assign(Error('Insufficient ETH for amount and gas'),{status:409});
             return {id:'managed-review',amount:body.amount,expires_at:new Date(expires).toISOString(),
                 maximum_network_fee:'0.001',fee_currency:'ETH'};
         }}
@@ -409,4 +420,18 @@ test('managed 1inch quotes use the Fatropay wallet and reject cross-chain or tok
     await assert.rejects(app.managedQuote({...pair,from:'solana:SOL'}),{status:409});
     await assert.rejects(app.managedQuote({...pair,from:'ethereum:USDC',to:'ethereum:ETH'}),{status:409});
     assert.deepEqual(calls,['/swap/v6.1/1/quote','/swap/v6.1/1/swap']);
+    canFund = false;
+    const estimate = await app.managedQuote(pair);
+    assert.equal(estimate.estimated,'100.0');
+    assert.equal(estimate.estimate_only,true);
+    assert.equal(estimate.quote_id,undefined);
+    assert.match(estimate.unavailable_reason,/Insufficient ETH/);
+    canBuild = false;
+    for (const quote of [await app.managedQuote(pair), await app.quote(pair)]) {
+        assert.equal(quote.estimate_only,true);
+        assert.equal(quote.estimated,'100.0');
+        assert.equal(quote.quote_id,undefined);
+        assert.equal(quote.ticket,undefined);
+        assert.equal(quote.tx,undefined);
+    }
 });

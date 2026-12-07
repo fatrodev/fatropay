@@ -215,8 +215,10 @@ test('price feed batches and caches fresh data, rejects stale data, and recovers
     assert.equal(calls, 1);
     now += 61000;
     outage = true;
+    assert.equal((await prices()).ETH.usd, 2000);
+    now += 600000;
     assert.deepEqual(await prices(), {});
-    now += 61000;
+    now += 16000;
     outage = false;
     assert.equal((await prices()).ETH.usd, 2000);
 });

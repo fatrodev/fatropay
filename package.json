@@ -34,5 +34,10 @@
   },
   "engines": {
     "node": "22.x"
+  },
+  "overrides": {
+    "@solana/web3.js": {
+      "rpc-websockets": "9.3.8"
+    }
   }
 }

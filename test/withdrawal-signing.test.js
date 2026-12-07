@@ -174,3 +174,13 @@ test('managed native swap signs and broadcasts the reviewed router calldata unch
  await assert.rejects(driver.broadcast({...saved,meta:'{}'},asset),/integrity checks/);
  assert.equal(broadcasts,1);
 });
+
+test('managed BNB swap reports insufficient gas as a balance error', async () => {
+ const asset=assets.find(a=>a.id==='bsc:BNB'), destination=Wallet.createRandom().address;
+ const driver=evmWithdrawalDriver({confirmations:12,rpc:async()=>({
+  getBalance:async()=>1000n,getFeeData:async()=>({gasPrice:1n}),
+  estimateGas:async()=>{throw Object.assign(Error('insufficient gas funds'),{code:'INSUFFICIENT_FUNDS'});}
+ })});
+ await assert.rejects(driver.prepareWithdrawal({wallet:{address:Wallet.createRandom().address},asset,amount:1000n,destination,
+  useLatest:true,swap:{data:'0xabcdef01'}}),{status:409,message:/Insufficient BNB for the amount and maximum network fee/});
+});

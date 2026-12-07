@@ -8,6 +8,12 @@ export const erc20 = new Interface([
   'function transfer(address,uint256) returns (bool)',
   'event Transfer(address indexed from,address indexed to,uint256 value)',
 ]);
+export const qieDexAssets = [
+  {symbol:'QUSDC', dexSymbol:'QUSDC', name:'QUSDC', decimals:6, contract:'0x3f43da82ec9a4f5285f10faf1f26eca7319e5da5', network:'qie'},
+  {symbol:'WUSDC', dexSymbol:'wUSDC.eth', name:'Wrapped USDC from Ethereum', decimals:6, contract:'0x0e93facc0a2cfd418403f3ad3eefb5c8b2dfaec7', network:'qie'},
+  {symbol:'WUSDT', dexSymbol:'wUSDT.eth', name:'Wrapped USDT from Ethereum', decimals:6, contract:'0xcb7bbc584475dce754a918ccd92ff6e0211f3cee', network:'qie'}
+];
+
 // Verified issuer/project references are recorded in README.md. BSC stablecoins are Binance-Peg representations.
 export const defaultTokens = [
   {symbol:'USDC', name:'USD Coin', decimals:6, contract:'0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48', price_id:'usd-coin', network:'ethereum'},
@@ -23,8 +29,9 @@ export const defaultTokens = [
   {symbol:'USDC',name:'USD Coin',decimals:6,contract:'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',price_id:'usd-coin',network:'solana'},
   {symbol:'USDT',name:'Tether USD',decimals:6,contract:'TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t',price_id:'tether',network:'tron'},
   {symbol:'USDC', name:'USD Coin', decimals:6, contract:'0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e', price_id:'usd-coin', network:'avalanche'},
+  ...qieDexAssets,
 ];
-const logos = {ETH:'eth',BNB:'bnb',BTC:'btc',USDC:'usdc',USDT:'usdt',POL:'pol',AVAX:'avax',LINK:'link',WBTC:'btc',BCH:'bch',SOL:'sol',TRX:'trx'};
+const logos = {ETH:'eth',BNB:'bnb',BTC:'btc',USDC:'usdc',USDT:'usdt',QUSDC:'usdc',WUSDC:'usdc',WUSDT:'usdt',POL:'pol',AVAX:'avax',LINK:'link',WBTC:'btc',BCH:'bch',SOL:'sol',TRX:'trx'};
 const assetLogo = (symbol, network) => ['qie','qietestnet'].includes(network) && ['QIE','QIEV3'].includes(symbol)
   ? '/tokens/qie.png'
   : '/tokens/' + (logos[symbol] || 'token') + '.svg';
@@ -55,7 +62,9 @@ export function assetRegistry(tokens = defaultTokens, environment = 'mainnet') {
         !Number.isInteger(token.decimals) || token.decimals < 0 || token.decimals > 18 ||
         (token.price_id != null && !/^[a-z0-9-]{1,80}$/.test(token.price_id)) ||
         (token.transfer_returns != null && !['bool','optional'].includes(token.transfer_returns))) throw Error('Invalid token configuration');
-    if (network === 'qie') throw Error('QIE currently supports only its native asset');
+    if (network === 'qie' && !qieDexAssets.some(asset => asset.symbol === token.symbol &&
+        asset.decimals === token.decimals && asset.contract === String(token.contract).toLowerCase()))
+      throw Error('QIE token must match a supported QIEDEX asset');
     if (!networks[network] || networks[network].testnet || networks[network].family === 'utxo') throw Error('Token network must support configured smart-contract tokens');
     let contract;
     if(networks[network].family==='solana'){if(base58Bytes(token.contract).length!==32)throw Error('Invalid SPL mint');contract=token.contract;}
@@ -85,7 +94,9 @@ export function amountUnits(value, asset) {
 // USD estimates use fresh market data, independent of spendable onchain balances.
 export function marketPrices(assets, {apiKey, fetcher=fetch, now=Date.now} = {}) {
   let cache = {}, expires = 0, pending;
+  const fresh = timestamp => timestamp > now() - 600000 && timestamp <= now() + 60000;
   async function update() {
+    let refreshAfter = 15000;
     try {
       const ids = [...new Set(assets.map(a => a.price_id).filter(Boolean))].join(',');
       const url = new URL('https://api.coingecko.com/api/v3/simple/price');
@@ -95,12 +106,19 @@ export function marketPrices(assets, {apiKey, fetcher=fetch, now=Date.now} = {})
       const body = await response.json();
       cache = Object.fromEntries(assets.map(asset => {
         const price = body[asset.price_id];
-        const fresh = Number.isFinite(price?.last_updated_at) && price.last_updated_at * 1000 > now() - 10 * 60000 && price.last_updated_at * 1000 <= now() + 60000;
-        return [asset.id || asset.symbol, fresh && Number.isFinite(price.usd) && price.usd > 0 ? {usd:price.usd, updated_at:new Date(price.last_updated_at * 1000).toISOString()} : null];
+        const id = asset.id || asset.symbol, last = cache[id];
+        const current = Number.isFinite(price?.last_updated_at) && fresh(price.last_updated_at * 1000) &&
+          Number.isFinite(price.usd) && price.usd > 0 ? {usd:price.usd, updated_at:new Date(price.last_updated_at * 1000).toISOString()} : null;
+        return [id, current ?? (fresh(Date.parse(last?.updated_at)) ? last : null)];
       }));
-    } catch { cache = {}; }
-    finally { expires = now() + 60000; pending = null; }
+      if (Object.values(cache).some(Boolean)) refreshAfter = 60000;
+    } catch {
+      cache = Object.fromEntries(Object.entries(cache).filter(([,price]) => fresh(Date.parse(price?.updated_at))));
+    } finally { expires = now() + refreshAfter; pending = null; }
     return cache;
   }
-  return () => now() < expires ? Promise.resolve(cache) : (pending ||= update());
+  return async () => {
+    const prices = now() < expires ? cache : await (pending ||= update());
+    return Object.fromEntries(Object.entries(prices).map(([id,price]) => [id, fresh(Date.parse(price?.updated_at)) ? price : null]));
+  };
 }

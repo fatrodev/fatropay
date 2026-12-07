@@ -489,3 +489,34 @@ test('transaction PIN unlocks an idle session and authorizes the exact USD quote
         assert.equal((await auth('unlock',{pin})).status,401);
     } finally { await s.db.close(); }
 });
+
+test('prepared exchange funding requires the PIN and retries reuse one signed transfer',async()=>{
+ const s=await setup();
+ try{
+  const me=await s.user.request('/api/auth/me'), user=(await s.db.prepare('SELECT id FROM users WHERE merchant_id=?').get(s.user.merchant)).id;
+  assert.equal(me.status,200);
+  const quoteId='wq_'+'a'.repeat(64), destination=Wallet.createRandom().address, order={id:'order-123',tracking:'tracking-token'};
+  const prepared=await s.withdrawals.quote(s.user.merchant,user,{asset_id:'ethereum:ETH',amount:'0.5',destination},
+   false,s.clock()+60000,true,undefined,{quoteId,order});
+  assert.deepEqual(await s.withdrawals.exchangeReview(s.user.merchant,user,quoteId),{...order,transfer:prepared});
+  assert.equal(s.sent.length,0);
+  assert.equal((await submit(s,quoteId,'000000')).status,403);
+  assert.equal(s.sent.length,0);
+  const first=await submit(s,quoteId);
+  assert.equal(first.status,202);
+  const tx=Transaction.from(s.sent[0]);
+  assert.equal(tx.to,destination);
+  assert.equal(tx.value,parseEther('0.5'));
+  const retry=await submit(s,quoteId);
+  assert.equal(retry.status,202);
+  assert.equal(retry.body.transaction_hash,first.body.transaction_hash);
+  assert.equal(new Set(s.sent).size,1);
+  const broadcasts=s.sent.length;
+  s.advance(61000);
+  const afterExpiry=await submit(s,quoteId);
+  assert.equal(afterExpiry.body.status,'review');
+  assert.match(afterExpiry.body.last_error,/funding window expired/);
+  assert.equal(s.sent.length,broadcasts);
+  assert.equal((await s.db.prepare('SELECT count(*) n FROM withdrawals').get()).n,1);
+ }finally{await s.db.close();}
+});

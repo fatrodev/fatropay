@@ -10,12 +10,33 @@ test('Changelly quotes, validates funding details, and tracks native QIE in both
     const now = Date.parse('2026-11-29T10:00:00Z');
     const qieWallet = '0x' + '1'.repeat(40), ethWallet = '0x' + '2'.repeat(40), deposit = '0x' + '3'.repeat(40);
     const routes = new Map();
-    let changedPayout = false, qieEnabled = true, elapsed = 0;
+    let changedPayout = false, qieEnabled = true, elapsed = 0, ordersCreated = 0;
+    const reviews = new Map();
     const catalog = (ticker,blockchain,protocol) => ({
         ticker,blockchain,protocol,enabled:true,enabledFrom:true,enabledTo:true,fixRateEnabled:true
     });
 
     const fundingFor = installAssetSwaps({get(){},post(path,_auth,fn){routes.set(path,fn);}},{
+        db:{dialect:'sqlite'},
+        withdrawals:{
+            exchangeReview(merchant,user,id) {
+                assert.equal(merchant,'merchant');
+                assert.equal(user,'user');
+                return reviews.get(id);
+            },
+            quote(merchant,user,body,payout,deadline,useLatest,swap,exchange) {
+                assert.equal(merchant,'merchant');
+                assert.equal(user,'user');
+                assert.deepEqual(body,{asset_id:'qie:QIEV3',amount:'1.0',destination:deposit,source_address:qieWallet});
+                assert.equal(payout,false);
+                assert.equal(deadline,now+120000);
+                assert.equal(useLatest,true);
+                assert.equal(swap,undefined);
+                const transfer={id:exchange.quoteId,expires_at:new Date(deadline).toISOString()};
+                reviews.set(exchange.quoteId,{...exchange.order,transfer});
+                return transfer;
+            }
+        },
         requireSession(){}, requireTransactionPin(req) {
             if (!req.session.pin_user) throw Object.assign(Error('Set up a transaction PIN'),{status:403});
         },
@@ -36,6 +57,7 @@ test('Changelly quotes, validates funding details, and tracks native QIE in both
                 result = [{id:'example-rate',from,to,amountFrom,amountTo:'2.6',networkFee:'0.1',
                     minFrom:'0.1',maxFrom:'1000',expiredAt:now / 1000 + 60}];
             } else if (method === 'createFixTransaction') {
+                ordersCreated++;
                 assert.equal(params.rateId,'example-rate');
                 assert.equal(params.fromAddress,params.refundAddress);
                 result = {id:'example-order',type:'fixed',status:'new',currencyFrom:params.from,currencyTo:params.to,
@@ -77,6 +99,18 @@ test('Changelly quotes, validates funding details, and tracks native QIE in both
         } else assert.equal(order.funding_ticket,undefined);
         assert.equal((await call('status',{tracking:order.tracking})).status,'Verification required');
     }
+    const approvedQuote = await call('quote',qieToEth);
+    const before = ordersCreated;
+    await assert.rejects(call('prepare',{ticket:approvedQuote.ticket},null),{status:403});
+    const review = await call('prepare',{ticket:approvedQuote.ticket});
+    assert.equal(review.destination,deposit);
+    assert.equal(review.payout,ethWallet);
+    assert.match(review.transfer.id,/^wq_[a-f0-9]{64}$/);
+    assert.deepEqual(await call('prepare',{ticket:approvedQuote.ticket}),review);
+    elapsed = 61000;
+    assert.deepEqual(await call('prepare',{ticket:approvedQuote.ticket}),review);
+    assert.equal(ordersCreated,before+1);
+    elapsed = 0;
     changedPayout = true;
     const quote = await call('quote',qieToEth);
     await assert.rejects(call('order',{ticket:quote.ticket}),{status:503});

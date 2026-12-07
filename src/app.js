@@ -58,7 +58,7 @@ async function addColumn(db, table, name, definition) {
     if (!(await db.prepare(`PRAGMA table_info(${table})`).all()).some(column => column.name === name))
         await db.initializeSqliteSchema(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
 }
-export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
+export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, oneInchApiKey, uniswapApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, openRegistration = true }) {
     if (!Number.isInteger(paymentTtlMinutes) || paymentTtlMinutes < 5 || paymentTtlMinutes > 1440)
         throw Error('Payment TTL must be between 5 and 1440 minutes');
     if (!adminToken || adminToken.length < 32)
@@ -287,9 +287,9 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     });
     const { requireSession,reauthenticate,requireTransactionPin,authorizeTransaction } = await installAuth(app, db, { secureCookies, pinKey:masterKey, wallets, sendAccountEmail, requireEmailVerification, twoFactor, alerts, now, activeNetworks, primaryNetwork, openRegistration, qieIdResolver, cookieName:testnet ? 'fatropay_' + environment + '_session' : undefined, keyPrefix:testnet ? 'fp_test_' : undefined });
     twoFactor.routes(app, { requireSession, reauthenticate, authorizeTransaction, alerts });
-    installQieSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, now });
-    installWalletSwaps(app, { requireSession, authorizeTransaction, withdrawals, keys, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now });
-    const changellyFunding = installAssetSwaps(app, { requireSession, requireTransactionPin, enabled:!testnet, assets, chainEnabled, accountFor, masterKey, apiKey:swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, now });
+    installQieSwaps(app, { requireSession, authorizeTransaction, keys, enabled:!testnet, now, withdrawals, accountFor, assets, managedEnabled:chainEnabled('qie') });
+    installWalletSwaps(app, { requireSession, authorizeTransaction, withdrawals, keys, enabled:!testnet, assets, chainEnabled, accountFor, oneInchApiKey, uniswapApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, rpc, thorchainEnabled, now });
+    const changellyFunding = installAssetSwaps(app, { db, withdrawals, requireSession, requireTransactionPin, enabled:!testnet, assets, chainEnabled, accountFor, masterKey, apiKey:swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, now });
     const auth = async (req, res, next) => {
         if (!req.headers.authorization)
             return await requireSession(req, res, next);
@@ -368,8 +368,10 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
                     const value = Number(row.balance) * row.price_usd;
                     row.reference_value_usd = Number.isFinite(value) ? value : null;
                 }
-                else
+                else {
                     row.price_usd = null;
+                    if (b.latest === 0n) row.reference_value_usd = 0;
+                }
             }
             catch (error) {
                 row.error = error.status ? error.message : 'Balance unavailable; retry shortly';

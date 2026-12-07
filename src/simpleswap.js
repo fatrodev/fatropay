@@ -36,8 +36,10 @@ export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract})
         }
         const assets = await catalog;
         function find(asset) {
+            const ticker = asset.network === 'bsc' && asset.symbol === 'BNB' && !asset.contract
+                ? 'bnb-bsc' : asset.symbol.toLowerCase();
             const match = Array.isArray(assets) && assets.find(row =>
-                row.ticker === asset.symbol.toLowerCase() && networks[asset.network].includes(row.network) &&
+                row.ticker === ticker && networks[asset.network].includes(row.network) &&
                 row.hasExtraId === false && row.enabled === true && row.isAvailableFixed === true &&
                 (asset.contract ? sameAddress(row.contractAddress,asset.contract,asset.network) : nativeContract(row.contractAddress)));
             if (!match) throw failure(409,'SimpleSwap does not support ' + asset.symbol + ' on ' + asset.network_name + '.');
@@ -50,17 +52,23 @@ export function simpleSwapExchange({key,fetcher,now,sameAddress,nativeContract})
     return {
         async quote(from,to,amount) {
             const pair = await pairFor(from,to);
-            const [rate, range] = await Promise.all([
+            const [estimate, range] = await Promise.allSettled([
                 request('/estimates?' + new URLSearchParams({...pair,amount}), undefined, {
                     404:'SimpleSwap has no fixed-rate route for this token and network pair.',
                     422:'This amount is outside SimpleSwap’s fixed-rate range for the selected pair.'
                 }),
-                request('/ranges?' + new URLSearchParams(pair)).catch(() => null)
+                request('/ranges?' + new URLSearchParams(pair))
             ]);
+            const limits = {minAmount:range.value?.min,maxAmount:range.value?.max};
+            if (estimate.status === 'rejected') {
+                if (estimate.reason.status === 409) estimate.reason.limits = limits;
+                throw estimate.reason;
+            }
+            const rate = estimate.value;
             const validUntil = Date.parse(rate.validUntil);
             if (typeof rate.rateId !== 'string' || !rate.rateId || rate.rateId.length > 300 ||
                 !Number.isFinite(validUntil) || validUntil <= now()) throw failure(409,'SimpleSwap did not return a valid fixed-rate quote.');
-            return {fromAmount:amount,toAmount:rate.estimatedAmount,minAmount:range?.min,maxAmount:range?.max,
+            return {fromAmount:amount,toAmount:rate.estimatedAmount,...limits,
                 rateId:rate.rateId,validUntil};
         },
         async order(from,to,amount,payout,refund,rateId) {

@@ -41,9 +41,16 @@ export async function liquidMeshSwap({from,to,wallet,amount,bps,apiKey,seed,requ
     if (!same(info.inputToken,inputToken) || !same(info.outputToken,outputToken) ||
         String(info.chainId) !== chainId || info.inputAmount !== String(amount) || !uint(info.outputAmount))
         throw failure(409,'LiquidMesh returned inconsistent quote terms.');
-    const swap = await call('/swap',{userAddress:wallet,receiver:wallet,slippageBps:bps,swapInfo:info});
-    const value=from.contract ? 0n : amount;
     const expected=BigInt(info.outputAmount);
+    let swap;
+    try {
+        swap = await call('/swap',{userAddress:wallet,receiver:wallet,slippageBps:bps,swapInfo:info});
+    } catch (error) {
+        if (!error.status || expires <= now()) throw error;
+        return {estimated:formatUnits(expected,to.decimals),expires_at:expires,estimate_only:true,
+            unavailable_reason:'LiquidMesh could not prepare this transaction. Get a fresh quote when ready to swap.'};
+    }
+    const value=from.contract ? 0n : amount;
     let minimum;
     try {
         const tx=swap.callMsg;

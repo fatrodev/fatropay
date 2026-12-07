@@ -65,10 +65,10 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
   return networks[asset.network].family!=='evm' || swap.to!==destination ||
    typeof swap.data!=='string' || !/^0x(?:[0-9a-f]{2}){1,14999}$/i.test(swap.data) || BigInt(swap.value)!==amount;
  }
- async function quote(merchant,user,body,scheduledPayout=null,fundingDeadline=Infinity,useLatest=true,swap){
+ async function quote(merchant,user,body,scheduledPayout=null,fundingDeadline=Infinity,useLatest=true,swap,exchange){
   let {a,driver,amount,destination}=await withdrawalTerms(body);
   if(swap && (a.contract || walletSwapInvalid(swap,a,amount,destination))) throw failure(409,'Invalid managed swap transaction');
-  const quoteId='wq_'+randomUUID();
+  const quoteId=exchange?.quoteId || 'wq_'+randomUUID();
   const payout=scheduledPayout===null && isNativeQie(a) && payoutContract
    ? {contract:payoutContract,executionId:quoteId} : scheduledPayout;
   return withDatabaseLease(db,`account:${merchant}:${a.network}`,async()=>{
@@ -77,10 +77,16 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(body.send_all&&!driver.maximumWithdrawal)throw failure(503,'Max is unavailable for this network');
    const prepared=body.send_all?await driver.maximumWithdrawal({wallet,asset:a,destination,payout,useLatest}):await driver.prepareWithdrawal({wallet,asset:a,amount,destination,payout,useLatest,swap});
    if(body.send_all){if(typeof prepared.amount!=='bigint'||prepared.amount<=0n)throw failure(409,'No confirmed balance remains after network fees');amount=prepared.amount;}
-   const q={id:quoteId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,asset_config:swap?JSON.stringify({...JSON.parse(config(a,payout)),swap}):config(a,payout),amount_units:amount.toString(),source:wallet.address,destination,fee_units:prepared.networkFee.toString(),rent_units:(prepared.rentReserve||0n).toString(),created_at:new Date(now()).toISOString(),expires_at:new Date(Math.min(now()+120000,fundingDeadline)).toISOString()};
+   const q={id:quoteId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,asset_config:swap||exchange?JSON.stringify({...JSON.parse(config(a,payout)),...(swap?{swap}:{exchange:exchange.order})}):config(a,payout),amount_units:amount.toString(),source:wallet.address,destination,fee_units:prepared.networkFee.toString(),rent_units:(prepared.rentReserve||0n).toString(),created_at:new Date(now()).toISOString(),expires_at:new Date(Math.min(now()+120000,fundingDeadline)).toISOString()};
    await db.prepare('INSERT INTO withdrawal_quotes VALUES(@id,@merchant_id,@user_id,@asset_id,@network,@asset_config,@amount_units,@source,@destination,@fee_units,@rent_units,@created_at,@expires_at)').run(q);
    return quoteView(q);
   });
+ }
+ async function exchangeReview(merchant,user,quoteId){
+  const q=await db.prepare('SELECT * FROM withdrawal_quotes WHERE id=? AND merchant_id=? AND user_id=?').get(quoteId,merchant,user);
+  if(!q)return null;
+  const {exchange}=JSON.parse(q.asset_config);
+  return exchange ? {...exchange,transfer:quoteView(q)} : null;
  }
  async function process(w, checkImmediately = false){
   if(!['prepared','broadcast','review'].includes(w.status))return w;
@@ -89,6 +95,10 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
   try{
    let result=await inspect();
    state=result.state;
+   const {exchange_fund_by,swap_fund_by}=JSON.parse(w.meta);
+   const fundingDeadline=exchange_fund_by ?? swap_fund_by;
+   const fundingExpired=state==='unknown' && Number.isFinite(fundingDeadline) && now()>=fundingDeadline;
+   if(fundingExpired)state='review';
    if(state==='unknown' && w.status!=='review'){
     await assertDatabaseLease();
     const hash=await driver.broadcast(w,a);
@@ -105,7 +115,10 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(state==='success'||state==='failed'){
     w.status=state==='success'?'confirmed':'failed';w.confirmed_at=new Date(now()).toISOString();w.last_error=state==='failed'?'The network rejected this transaction. Network fees may still apply.':null;
    }else if(state==='expired'||state==='review'){
-    w.status='review';w.last_error='The transaction needs reconciliation. No replacement transaction will be created automatically.';
+    w.status='review';w.last_error=fundingExpired
+     ? exchange_fund_by ? 'The exchange funding window expired. Check the transaction and exchange status before retrying.'
+       : 'The swap deadline expired. Check the transaction status before retrying.'
+     : 'The transaction needs reconciliation. No replacement transaction will be created automatically.';
    }else if(w.status!=='review'){
     w.status='broadcast';w.last_error=null;
    }
@@ -132,8 +145,8 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(now()>=Date.parse(q.expires_at))throw failure(409,'The quote expired. Review a new fee estimate before confirming.');
    const a=assetFor(q.asset_id), route=JSON.parse(q.asset_config);
    const payout=route.payout_contract ? {contract:route.payout_contract,executionId} : undefined;
-   const {swap,...savedConfig}=route;
-   if(config(a,payout)!==JSON.stringify(savedConfig) || (swap && (a.contract || swap.from!==q.source || walletSwapInvalid(swap,a,BigInt(q.amount_units),q.destination))) || (payout && (!isNativeQie(a) || payout.contract!==payoutContract)))
+   const {swap,exchange,...savedConfig}=route;
+   if(config(a,payout)!==JSON.stringify(savedConfig) || (exchange && (payout || swap || executionId!==quoteId)) || (swap && (a.contract || swap.from!==q.source || walletSwapInvalid(swap,a,BigInt(q.amount_units),q.destination))) || (payout && (!isNativeQie(a) || payout.contract!==payoutContract)))
     throw failure(409,'Transfer configuration changed. Review a new withdrawal quote.');
    await ensureAvailable(merchant,a.network);await checkFunding(merchant,a.network);const wallet=await account(merchant,a.network,q.source);
    if(wallet.address!==q.source)throw failure(409,'The assigned wallet changed. Review a new quote.');
@@ -143,7 +156,7 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(prepared.networkFee>BigInt(q.fee_units)||(prepared.rentReserve||0n)>BigInt(q.rent_units))throw failure(409,'Fees increased. Review a new estimate before confirming.');
    if(!prepared.raw||!prepared.hash)throw failure(503,'The network could not prepare the withdrawal');
    await assertDatabaseLease();
-   const w={id:'wdr_'+randomUUID(),quote_id:executionId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,currency:a.symbol,decimals:a.decimals,amount_units:q.amount_units,source:q.source,destination:q.destination,fee_units:q.fee_units,rent_units:q.rent_units,status:'prepared',raw_tx:prepared.raw,tx_hash:prepared.hash,meta:JSON.stringify(prepared.meta||{}),last_error:null,created_at:new Date(now()).toISOString(),updated_at:new Date(now()).toISOString(),confirmed_at:null};
+   const w={id:'wdr_'+randomUUID(),quote_id:executionId,merchant_id:merchant,user_id:user,asset_id:a.id,network:a.network,currency:a.symbol,decimals:a.decimals,amount_units:q.amount_units,source:q.source,destination:q.destination,fee_units:q.fee_units,rent_units:q.rent_units,status:'prepared',raw_tx:prepared.raw,tx_hash:prepared.hash,meta:JSON.stringify({...prepared.meta,...(exchange?{exchange_fund_by:Date.parse(q.expires_at)}:{}),...(swap?.deadline?{swap_fund_by:swap.deadline}:{})}),last_error:null,created_at:new Date(now()).toISOString(),updated_at:new Date(now()).toISOString(),confirmed_at:null};
    await db.transaction(async()=>{
     for(const input of prepared.meta?.inputs||[]){
      const table=prepared.meta.core?'bitcoin_sweep_inputs':'chain_utxo_inputs';
@@ -191,7 +204,7 @@ export async function withdrawalService({db,assets,account,adapter,alerts,payout
    if(Date.now()-started>budgetMs)break;try{await refresh(w.merchant_id,w.id);}catch{/* Saved transfers retry on the next scan. */}
   }
  }
- return {checkRecipient,quote,submit,list,refresh,tick,ensureAvailable,scheduleTerms,executeSchedule,scheduledResult,estimateScheduleFee};
+ return {checkRecipient,quote,exchangeReview,submit,list,refresh,tick,ensureAvailable,scheduleTerms,executeSchedule,scheduledResult,estimateScheduleFee};
 }
 
 export function installWithdrawalRoutes(app,{requireSession,requireTransactionPin,authorizeTransaction,withdrawals,getQuotes,changellyFunding}){

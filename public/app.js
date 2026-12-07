@@ -725,7 +725,7 @@ pinForm.onsubmit = async event => {
   } catch (error) { pinStatus.textContent = error.message; }
   finally { button.disabled = false; }
 };
-let withdrawalQuote=null,withdrawalSubmitting=false, swapFunding, sendDraftAsset='';
+let withdrawalQuote=null,withdrawalSubmitting=false, sendDraftAsset='';
 const withdrawalMessage=text=>{$('#withdrawal-message').textContent=text;};
 function clearWithdrawalReview(){
  withdrawalQuote=null;
@@ -790,7 +790,6 @@ function validateWithdrawalRecipient(){
 for(const id of ['withdrawal-destination','withdrawal-amount'])$('#'+id).addEventListener('input',()=>{
  if(!withdrawalSubmitting)clearWithdrawalReview();
  if(id!=='withdrawal-amount')validateWithdrawalRecipient();
- if(swapFunding) { swapFunding = undefined; $('#withdrawal-swap-order').hidden = true; }
  withdrawalEstimate();
 });
 $('#withdrawal-unit').onclick=event=>{
@@ -810,8 +809,6 @@ $('#withdraw-modal').addEventListener('close',()=>{
  clearTimeout(recipientCheckTimer);
  recipientCheckKey=undefined;
  clearWithdrawalReview();
- swapFunding=undefined;
- $('#withdrawal-swap-order').hidden=true;
 });
 $('#withdrawal-cancel').onclick=()=>{
  if(withdrawalSubmitting)return;
@@ -846,7 +843,7 @@ async function reviewWithdrawal(sendAll=false){
   const source=$('#send-source').value;
   const source_address=source==='legacy'?lastWallet.assets.find(asset=>asset.id===asset_id)?.legacy_wallet?.address:undefined;
   if(source==='legacy'&&!source_address)throw Error('The previous wallet is unavailable.');
-  const quote=await api('/withdrawals/quote',{method:'POST',body:JSON.stringify({asset_id,destination,source_address,...value,funding_ticket:swapFunding?.funding_ticket})});
+  const quote=await api('/withdrawals/quote',{method:'POST',body:JSON.stringify({asset_id,destination,source_address,...value})});
   if(!$('#withdraw-modal').open)return;
   if(asset_id!==$('#withdrawal-asset').value||amount!==$('#withdrawal-amount').value||recipient!==$('#withdrawal-destination').value||unit!==$('#withdrawal-unit').value||source!==$('#send-source').value){withdrawalMessage('Details changed. Review the updated withdrawal.');return;}
   if(sendAll){$('#withdrawal-unit').value='token';$('#withdrawal-amount').value=quote.amount;withdrawalEstimate();}
@@ -878,18 +875,12 @@ $('#withdrawal-form').onsubmit=event=>{event.preventDefault();return reviewWithd
 $('#withdrawal-send-all').onclick=()=>reviewWithdrawal(true);
 $('#withdrawal-confirm-form').onsubmit=async event=>{
  event.preventDefault();if(!withdrawalQuote||withdrawalSubmitting)return;
- if(swapFunding && Date.now() >= swapFunding.fund_by) {
-  clearWithdrawalReview();
-  withdrawalMessage('This exchange order is too old to fund. Open Swap and get a new quote.');
-  return;
- }
  const quote=withdrawalQuote;
  withdrawalSubmitting=true;$('#withdrawal-send-all').disabled=true;$('#withdrawal-confirm').disabled=true;$('#withdrawal-cancel').disabled=true;$('#withdrawal-review').disabled=true;
  withdrawalMessage('Authorize your transfer to continue.');
  let result;
  try{
   const submit = data => {
-  if(swapFunding && Date.now() >= swapFunding.fund_by) throw Error('The exchange order expired. Cancel and get a new swap quote.');
   $('#transaction-pin-prompt-status').textContent = 'Sending…';
   withdrawalMessage('Sending…');
   return api('/withdrawals',{method:'POST',body:JSON.stringify({quote_id:quote.id,...data})});
@@ -1066,31 +1057,9 @@ async function openInstantTransfer(draft) {
   throw Error('The source wallet for this asset is unavailable.');
  selectSendAsset(draft.asset_id);
  $('#send-source').value='main';
- swapFunding = undefined;
- $('#withdrawal-swap-order').hidden = true;
  $('#withdrawal-destination').value = draft.destination;
  $('#withdrawal-unit').value = draft.unit;
  $('#withdrawal-amount').value = draft.amount;
- withdrawalEstimate();
- renderWithdrawalBalance();
- await reviewWithdrawal();
-}
-async function openSwapFunding(order) {
- openWalletModal('withdraw-modal');
- if (!$('#withdraw-modal').open) return;
- await load();
- if (!$('#withdraw-modal').open) return;
- if (!sendChoices(lastWallet).some(asset => asset.id === order.asset_id))
-   throw Error('Your source wallet is unavailable.');
- selectSendAsset(order.asset_id);
- $('#send-source').value='main';
- swapFunding = order;
- $('#withdrawal-destination').value = order.destination;
- $('#withdrawal-unit').value = 'token';
- $('#withdrawal-amount').value = order.amount;
- $('#withdrawal-swap-order').textContent = 'Funding ' + (order.provider || 'exchange') + ' order ' + order.id + '. ' +
-   (order.floating ? 'Estimated payout is ' : 'The exchange pays ') + order.estimated + ' ' + order.symbol + ' to your Fatropay address once processed. Review and authorize by ' + new Date(order.fund_by).toLocaleTimeString() + '.';
- $('#withdrawal-swap-order').hidden = false;
  withdrawalEstimate();
  renderWithdrawalBalance();
  await reviewWithdrawal();
@@ -1270,12 +1239,6 @@ function showSendAssetList() {
  const selected = $('#withdrawal-asset').value;
  const previous = selected || walletAssetGroup.send;
  if (!selected) walletAssetGroup.send = '';
- if (swapFunding) {
-  $('#withdrawal-destination').value = '';
-  $('#withdrawal-amount').value = '';
- }
- swapFunding = undefined;
- $('#withdrawal-swap-order').hidden = true;
  selectSendAsset('');
  if (lastWallet) renderSendList(sendChoices(lastWallet));
  [...$('#send-assets').querySelectorAll('button')].find(button=>button.dataset.asset===previous)?.focus();
@@ -1319,8 +1282,8 @@ function renderWithdrawalBalance(){
  $('#send-token-network').textContent = asset?.network_name || '';
  $('#withdrawal-network-note').textContent=asset ? 'Use a recipient address on '+asset.network_name+'.' : '';
  const source = $('#send-source'), legacy = asset?.legacy_wallet;
- $('#send-source-options').hidden = !legacy || Boolean(swapFunding);
- if (!legacy || swapFunding) source.value = 'main';
+ $('#send-source-options').hidden = !legacy;
+ if (!legacy) source.value = 'main';
  const wallet = source.value === 'legacy' ? legacy : asset;
  $('#send-source-address').textContent = wallet?.address || '';
  const available=wallet?.available_balance ?? wallet?.confirmed_balance;

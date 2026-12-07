@@ -5,7 +5,7 @@ import { failure } from './chain-utils.js';
 const chains = {ethereum:'ETH',bsc:'BSC',polygon:'POLYGON',avalanche:'AVAX'};
 const id = asset => chains[asset.network] + '.' + asset.symbol + (asset.contract ? '-' + asset.contract : '');
 
-export async function swapKitSwap({from,to,wallet,amount,bps,apiKey,request,verifyClassic,now}) {
+export async function swapKitSwap({from,to,wallet,amount,bps,apiKey,request,verifyClassic,now,allowEstimate = false}) {
     const started = now();
     const base = 'https://api.swapkit.dev/v3/';
     const headers = {'x-api-key':apiKey};
@@ -21,9 +21,21 @@ export async function swapKitSwap({from,to,wallet,amount,bps,apiKey,request,veri
         catch { return false; }
     });
     if (!quote) throw failure(409,'SwapKit has no verifiable route for this pair and amount.');
-    const swap = await request(base + 'swap','SwapKit',null,headers,{
-        routeId:quote.routeId,sourceAddress:wallet,destinationAddress:wallet
-    });
+    let swap;
+    try {
+        swap = await request(base + 'swap','SwapKit',null,headers,{
+            routeId:quote.routeId,sourceAddress:wallet,destinationAddress:wallet
+        });
+    } catch (error) {
+        if (!allowEstimate || !error.status) throw error;
+        const estimated = formatUnits(amountUnits(quote.expectedBuyAmount || quote.buyAmount,to),to.decimals);
+        const expires_at = Math.min(started+45000,Date.parse(quote.expiration) || Infinity);
+        if (expires_at <= now()) throw error;
+        return {estimated,expires_at,estimate_only:true,
+            unavailable_reason:error.code === 'SWAPKIT_BALANCE' ?
+                'Not enough ' + from.symbol + ' in the source wallet for this swap amount and network fees.' :
+                'A price is available, but the transaction could not be prepared. Try another amount or pair.'};
+    }
     try {
         if (!matches(swap) || swap.txType !== 'EVM') throw Error();
         const expected = amountUnits(swap.expectedBuyAmount || swap.buyAmount,to);

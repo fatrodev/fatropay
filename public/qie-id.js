@@ -46,6 +46,6 @@ async function signFatropayQieId(name, purpose, requestChallenge) {
         throw Error('Could not load mobile wallet pairing. Check your connection and try again.');
     } finally { clearTimeout(timer); }
     if (!config.project_id) throw Error('Mobile wallet connection is unavailable. Use the QIE Wallet browser or sign in with email.');
-    const { mobileWalletProof } = await import('/vendor/walletconnect.js?v=qie-auto-connect');
+    const { mobileWalletProof } = await import('/vendor/walletconnect.js?v=relay-sdk');
     return mobileWalletProof({config,challengeFor,autoOpen:fatropayMobileBrowser(),makeSignature:fatropaySignRequest});
 }

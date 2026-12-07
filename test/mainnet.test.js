@@ -31,7 +31,7 @@ function provider(network) {
 test('mainnet registry has unambiguous asset IDs and verified token precision on every enabled EVM network', () => {
     const assets = assetRegistry();
     assert.equal(new Set(assets.map(a => a.id)).size, assets.length);
-    assert.equal(assets.length, 22);
+    assert.equal(assets.length, 25);
     const qie = assets.find(a => a.id === "qie:QIEV3");
     assert.deepEqual([qie.chain_id, qie.decimals, qie.contract, qie.price_id], [1990, 18, null, "qie"]);
     assert.deepEqual(evmNetworks.map(n => n.chain_id), [1, 56, 137, 43114, 1990]);

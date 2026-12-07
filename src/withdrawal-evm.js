@@ -40,11 +40,19 @@ export function evmWithdrawalDriver({db,rpc,confirmations}){
   }
   const gasPrice=(await r.getFeeData()).gasPrice;
   if(!gasPrice||gasPrice<=0n)throw failure(503,'Network fee estimate is unavailable');
-  const estimated=await r.estimateGas({from:wallet.address,to,data,value});
+  const insufficient=()=>failure(409,`Insufficient ${networks[asset.network].native_symbol} for the amount and maximum network fee`);
+  if(swap&&(confirmed<value||pending<value))throw insufficient();
+  let estimated;
+  try{
+   estimated=await r.estimateGas({from:wallet.address,to,data,value});
+  }catch(error){
+   if(swap&&error.code==='INSUFFICIENT_FUNDS')throw insufficient();
+   throw error;
+  }
   const gas=estimated*120n/100n;
   if(gas<21000n||gas>500000n)throw failure(409,'Transfer exceeds the supported gas budget');
   const networkFee=gas*gasPrice,required=value+networkFee;
-  if(confirmed<required||pending<required)throw failure(409,`Insufficient ${networks[asset.network].native_symbol} for the amount and maximum network fee`);
+  if(confirmed<required||pending<required)throw insufficient();
   const result={networkFee,rentReserve:0n,meta:{gas:gas.toString(),gasPrice:gasPrice.toString(),...(payout?{payout_contract:payout.contract}:{}),...(swap?{swap_data_hash:keccak256(data)}:{})}};
   if(secret){
    const signer=new Wallet(secret);if(signer.address!==wallet.address)throw failure(503,'Withdrawal signing key does not match the account');

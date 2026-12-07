@@ -32,13 +32,15 @@ async function waitForReceipt(provider, hash, chain) {
     return null;
 }
 
-export async function quoteQieSwap(from,to,amount) {
+export async function quoteQieSwap(from,to,amount,connect = true,signal) {
     const wallet = fatropayQieProvider();
     if (!wallet) throw Error('Open Fatropay in the QIE Wallet browser or use the QIE Wallet extension.');
-    const [address] = await wallet.request({method:'eth_requestAccounts'});
+    const [address] = await wallet.request({method:connect ? 'eth_requestAccounts' : 'eth_accounts'});
     if (!address) throw Error('Connect a QIE wallet to continue.');
-    await useQieMainnet(wallet);
-    const quote = await api('/qie-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address})});
+    if (connect) await useQieMainnet(wallet);
+    if (BigInt(await wallet.request({method:'eth_chainId'})) !== BigInt(chain))
+        throw Error('Switch to QIE Mainnet to get a quote.');
+    const quote = await api('/qie-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address}),signal});
     return {...quote,wallet};
 }
 
@@ -93,18 +95,9 @@ async function connectEvm(token,connect) {
     return {wallet,address};
 }
 
-export async function quoteWalletSwap(from,to,amount,token) {
-    const {wallet,address} = await connectEvm(token,true);
-    const [balance] = await readBalances(wallet,address,[token]);
-    if (/^\d+(?:\.\d+)?$/.test(amount) && amount.length <= 100) {
-        const units = value => {
-            const [whole,fraction = ''] = value.split('.');
-            return BigInt(whole + fraction.padEnd(token.decimals,'0').slice(0,token.decimals));
-        };
-        if (units(amount) > units(balance))
-            throw Error('Your connected wallet has ' + balance + ' available on the selected network. Enter a smaller amount or connect a funded wallet.');
-    }
-    const quote = await api('/wallet-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address})});
+export async function quoteWalletSwap(from,to,amount,token,connect = true,signal) {
+    const {wallet,address} = await connectEvm(token,connect);
+    const quote = await api('/wallet-swaps/quote',{method:'POST',body:JSON.stringify({from,to,amount,wallet:address}),signal});
     return {...quote,wallet};
 }
 

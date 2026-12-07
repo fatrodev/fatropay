@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" class="merchant-dashboard-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fatropay</title><link rel="stylesheet" href="/style.css?v=qie-credentials"><link rel="stylesheet" href="/icons.css"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101510"><meta name="apple-mobile-web-app-title" content="Fatropay"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/qie-connect.css?v=qie-mobile-recovery"><link rel="stylesheet" href="/checkout-builder.css?v=chat-avatars"><link rel="stylesheet" href="/support-chat.css"><link rel="stylesheet" href="/transfer-schedules.css"><link rel="stylesheet" href="/invoice-editor.css?v=grouped-tokens"><link rel="stylesheet" href="/wallet-token.css?v=shared-activity-cards"><link rel="stylesheet" href="/credential-dialog.css?v=centered-fields"><link rel="stylesheet" href="/swap.css?v=balances"><link rel="stylesheet" href="/wallet-send.css?v=shared-evm-wallet"><link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head>
+<html lang="en" class="merchant-dashboard-root"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fatropay</title><link rel="stylesheet" href="/style.css?v=qie-credentials"><link rel="stylesheet" href="/icons.css"><meta name="robots" content="noindex,nofollow"><link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96"><link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180"><link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101510"><meta name="apple-mobile-web-app-title" content="Fatropay"><link rel="stylesheet" href="/mobile.css"><link rel="stylesheet" href="/qie-connect.css?v=qie-mobile-recovery"><link rel="stylesheet" href="/checkout-builder.css?v=chat-avatars"><link rel="stylesheet" href="/support-chat.css"><link rel="stylesheet" href="/transfer-schedules.css"><link rel="stylesheet" href="/invoice-editor.css?v=grouped-tokens"><link rel="stylesheet" href="/wallet-token.css?v=shared-activity-cards"><link rel="stylesheet" href="/credential-dialog.css?v=centered-fields"><link rel="stylesheet" href="/swap.css?v=usd-estimates"><link rel="stylesheet" href="/wallet-send.css?v=shared-evm-wallet"><link rel="stylesheet" href="/token-picker.css?v=stacked-tokens"></head>
 <body class="merchant-dashboard"><p id="wallet-pull-status" class="sr-only" role="status"></p><main class="wallet-shell premium-wallet">
 <header class="wallet-header"><a class="logo" href="/">◈ fatropay</a><div class="header-actions"><span class="badge" id="wallet-environment" hidden></span><button id="logout" class="icon-button" type="button">Sign out</button></div></header>
 <div class="wallet-pull-anchor"><div id="wallet-pull-indicator" aria-hidden="true"><svg class="ui-icon" viewBox="0 0 40 40" focusable="false"><g class="wallet-pull-logo-outline" fill="currentColor"><path d="M20 2.6 37.4 20 34.6 20 20 5.4Z"/><path d="M37.4 20 20 37.4 20 34.6 34.6 20Z"/><path d="M20 37.4 2.6 20 5.4 20 20 34.6Z"/><path d="M2.6 20 20 2.6 20 5.4 5.4 20Z"/></g><path class="wallet-pull-logo-center" d="M20 11.5 28.5 20 20 28.5 11.5 20Z" fill="currentColor"/></svg></div></div>
@@ -130,7 +130,10 @@
             <div class="swap-asset-panel">
                 <div class="swap-panel-heading"><label for="asset-swap-amount">You pay</label><span id="asset-swap-from-balance"></span></div>
                 <div class="swap-asset-row">
-                    <input id="asset-swap-amount" inputmode="decimal" autocomplete="off" maxlength="100" placeholder="0.00" required>
+                    <div class="swap-amount-stack">
+                        <input id="asset-swap-amount" inputmode="decimal" autocomplete="off" maxlength="100" placeholder="0.00" aria-describedby="asset-swap-from-usd" required>
+                        <span id="asset-swap-from-usd" class="swap-usd"></span>
+                    </div>
                     <select data-token-picker data-token-picker-popup id="asset-swap-from" aria-label="Asset you pay" required></select>
                 </div>
                 <button id="asset-swap-max" type="button" class="swap-max secondary">Max</button>
@@ -139,22 +142,22 @@
             <div class="swap-asset-panel">
                 <div class="swap-panel-heading"><label for="asset-swap-to">You receive</label><span id="asset-swap-to-balance"></span></div>
                 <div class="swap-asset-row">
-                    <output id="asset-swap-estimate" aria-live="polite">—</output>
+                    <div class="swap-amount-stack">
+                        <output id="asset-swap-estimate" aria-live="polite" aria-describedby="asset-swap-to-usd">—</output>
+                        <span id="asset-swap-to-usd" class="swap-usd"></span>
+                    </div>
                     <select data-token-picker data-token-picker-popup id="asset-swap-to" required></select>
                 </div>
             </div>
-            <button id="asset-swap-quote" class="secondary" type="submit">Get quote</button>
-            <button id="asset-swap-alternative" class="secondary" type="button" hidden></button>
         </form>
         <section id="asset-swap-review" class="swap-details" hidden aria-labelledby="asset-swap-details-title">
             <h3 id="asset-swap-details-title">Transaction details</h3>
             <dl id="asset-swap-terms"></dl>
-            <button id="asset-swap-order" type="button">Continue</button>
         </section>
+        <button id="asset-swap-order" type="button" disabled hidden>Swap</button>
+        <button id="asset-swap-alternative" class="secondary" type="button" hidden>Connect wallet</button>
         <p id="asset-swap-status" role="status" aria-live="polite"></p>
         <a id="asset-swap-explorer" class="wallet-docs-link" target="_blank" rel="noopener noreferrer" hidden>View source transaction</a>
-        <button id="asset-swap-track" type="button" class="secondary" hidden>Check latest exchange</button>
-        <p id="asset-swap-tracking-status" role="status"></p>
     </div>
 </dialog>
 <dialog id="merchant-payment-details" class="wallet-modal" aria-labelledby="merchant-payment-details-title">
@@ -230,7 +233,6 @@
     <ul id="send-assets" class="wallet-asset-list" aria-label="Tokens and networks"></ul>
     <p id="send-assets-status" class="muted wallet-asset-status" role="status">Loading tokens…</p>
   </section>
-  <p id="withdrawal-swap-order" class="payment-detail" hidden></p>
   <form id="withdrawal-form" class="withdrawal-form send-form" hidden>
     <div class="send-card">
       <input id="withdrawal-asset" type="hidden">
@@ -546,4 +548,4 @@
         <button id="draft-preview-confirm" type="button">Confirm schedule</button>
     </div>
 </dialog>
-<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=qie-auto-connect"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=account-type"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=managed-quote-comparison"></script></body></html>
+<script src="/wallet-assets.js?v=qie-mobile"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=relay-sdk"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=swap-pin-flow"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=uniswap-estimate"></script></body></html>

@@ -1,4 +1,3 @@
-import { generateKeyPair, signJWT } from '@walletconnect/relay-auth';
 import { SignClient } from '@walletconnect/sign-client';
 import { paymentQrSvg } from './qr.js';
 
@@ -7,67 +6,40 @@ const ethereumChain = 'eip155:1';
 const signingChains = [qieChain, ethereumChain];
 const timeout = 4 * 60000;
 const relays = ['wss://relay.walletconnect.com', 'wss://relay.walletconnect.org'];
-let clientPromise, currentRelay;
-
-async function reachableRelay(projectId, signal) {
-    const key = generateKeyPair();
-    const attempt = new AbortController();
-    const stop = () => attempt.abort();
-    signal.addEventListener('abort', stop, {once:true});
-    const timer = setTimeout(stop, 6000);
-    try {
-        return await Promise.any(relays.map(async relay => {
-            const auth = await signJWT(crypto.randomUUID(), relay, 60, key);
-            if (attempt.signal.aborted) throw Error('Relay check canceled');
-            return new Promise((resolve, reject) => {
-                const url = new URL(relay);
-                url.searchParams.set('projectId', projectId);
-                url.searchParams.set('auth', auth);
-                const socket = new WebSocket(url);
-                const settle = success => {
-                    attempt.signal.removeEventListener('abort', cancel);
-                    socket.onopen = socket.onerror = socket.onclose = null;
-                    if (socket.readyState < WebSocket.CLOSING) socket.close();
-                    if (success) resolve(relay);
-                    else reject(Error('WalletConnect relay unavailable'));
-                };
-                const cancel = () => settle(false);
-                socket.onopen = () => settle(true);
-                socket.onerror = socket.onclose = cancel;
-                attempt.signal.addEventListener('abort', cancel, {once:true});
-            });
-        }));
-    } catch {
-        throw Error('Could not reach WalletConnect. Try another network or sign in with email.');
-    } finally {
-        clearTimeout(timer);
-        stop();
-        signal.removeEventListener('abort', stop);
-    }
-}
+let clientPromise, currentRelay = relays[0];
 
 async function walletClient(config, signal) {
-    const existing = clientPromise && await clientPromise;
-    if (existing?.core.relayer.connected) return existing;
-    const relayUrl = await reachableRelay(config.project_id, signal);
-    if (signal.aborted) throw signal.reason;
-    if (existing) {
-        if (relayUrl !== currentRelay) {
-            await existing.core.relayer.restartTransport(relayUrl);
-            currentRelay = relayUrl;
-        }
-        return existing;
+    if (clientPromise) {
+        const existing = await clientPromise;
+        if (existing.core.relayer.connected) return existing;
     }
-    const initializing = SignClient.init({
-        projectId:config.project_id, relayUrl,
-        metadata:{ name:'Fatropay', description:'Sign in to Fatropay with your QIE ID',
-            url:location.origin, icons:[location.origin + '/apple-touch-icon.png'] }
-    });
-    currentRelay = relayUrl;
+    if (signal.aborted) throw signal.reason;
+
+    const previous = clientPromise;
+    const firstRelay = relays.indexOf(currentRelay);
+    const initializing = (async () => {
+        const existing = previous && await previous;
+        for (const relayUrl of [relays[firstRelay], relays[1-firstRelay]]) {
+            if (signal.aborted) throw signal.reason;
+            try {
+                if (existing) await existing.core.relayer.restartTransport(relayUrl);
+                const client = existing || await SignClient.init({
+                    projectId:config.project_id, relayUrl,
+                    metadata:{ name:'Fatropay', description:'Sign in to Fatropay with your QIE ID',
+                        url:location.origin, icons:[location.origin + '/apple-touch-icon.png'] }
+                });
+                currentRelay = relayUrl;
+                return client;
+            } catch {
+                if (signal.aborted) throw signal.reason;
+            }
+        }
+        throw Error('WalletConnect could not start a connection. Try again or sign in with email.');
+    })();
     clientPromise = initializing;
     try { return await initializing; }
     catch (error) {
-        if (clientPromise === initializing) clientPromise = undefined;
+        if (clientPromise === initializing) clientPromise = previous;
         throw error;
     }
 }
@@ -165,7 +137,7 @@ export async function mobileWalletProof({ config, challengeFor, autoOpen, makeSi
     else dialog.setAttribute('open','');
     startupTimer = setTimeout(() => {
         abort.abort(Error('WalletConnect did not finish creating a pairing. Try again or sign in with email.'));
-    }, 20000);
+    }, 45000);
     timer = setTimeout(() => abort.abort(Error('The wallet request expired. Return to this tab and try again.')), timeout);
     try {
         wallet = await wait(walletClient(config, abort.signal));

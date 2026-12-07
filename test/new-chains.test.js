@@ -34,7 +34,7 @@ test('offline Solana and Tron identities are canonical, independent and recovera
 });
 test('the new registry separates SPL, TRC-20 and native Bitcoin Cash assets', () => {
     const assets = assetRegistry();
-    assert.equal(assets.length, 22);
+    assert.equal(assets.length, 25);
     for (const id of ['bitcoincash:BCH', 'solana:SOL', 'solana:USDT', 'solana:USDC', 'tron:TRX', 'tron:USDT'])
         assert.ok(assets.find(a => a.id === id));
     assert.equal(assets.find(a => a.id === 'solana:SOL').decimals, 9);

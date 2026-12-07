@@ -50,12 +50,19 @@ export async function bridgersSwap({from,to,wallet,amount,bps,sourceFlag,payout,
         throw failure(409,'SWFT Bridgers returned unusable limits for this swap.');
     }
     const slippage = String(bps/10000);
-    const tx = await call('swap',{
-        ...params, fromAddress:wallet,toAddress:payout,amountOutMin:String(minimum),slippage,
-        fromCoinCode:codes[from.id],toCoinCode:codes[to.id]
-    });
-    const value = from.contract ? 0n : amount;
     const expires = started + 45000;
+    let tx;
+    try {
+        tx = await call('swap',{
+            ...params, fromAddress:wallet,toAddress:payout,amountOutMin:String(minimum),slippage,
+            fromCoinCode:codes[from.id],toCoinCode:codes[to.id]
+        });
+    } catch (error) {
+        if (!error.status || expires <= now()) throw error;
+        return {estimated:formatUnits(output,to.decimals),expires_at:expires,estimate_only:true,
+            unavailable_reason:'SWFT Bridgers could not prepare this transaction. Get a fresh quote when ready to swap.'};
+    }
+    const value = from.contract ? 0n : amount;
     try {
         if (!payout || getAddress(tx.to) !== router || BigInt(tx.value) !== value ||
             !/^0x(?:[\da-f]{2}){4,6000}$/i.test(tx.data)) throw Error();
