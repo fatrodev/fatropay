@@ -85,6 +85,11 @@ try{
   await client.query(readFileSync(new URL('../supabase/migrations/202611280003_transaction_pin.sql',import.meta.url),'utf8'));
   console.log('Transaction PIN and session activity schema installed.');
  }
+ const fiberSchema=await client.query("SELECT to_regclass('fatropay.fiber_invoices') AS name");
+ if(!fiberSchema.rows[0].name) {
+  await client.query(readFileSync(new URL('../supabase/migrations/202612140001_fiber_checkout.sql',import.meta.url),'utf8'));
+  console.log('Fiber checkout schema installed.');
+ }
  await client.query('COMMIT');
 }catch(error){await client.query('ROLLBACK');console.error('Migration failed:',error.code||error.message);process.exitCode=1;}
 finally{client.release();await pool.end();}

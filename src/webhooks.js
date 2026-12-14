@@ -85,9 +85,23 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
         const decimals = raw.decimals, net = networks[raw.network];
         const payment = { id: raw.id, reference: raw.reference, amount: formatUnits(raw.amount_units, decimals), currency: raw.currency, asset_id: raw.network + ':' + raw.currency, network: raw.network, chain_id: raw.chain_id, token_contract: raw.token_contract, address: raw.address, status: type === 'settlement.failed' ? 'sweep_failed' : raw.status, created_at: raw.created_at, expires_at: raw.expires_at, received_at: raw.received_at,
             received_amount: raw.received_amount_units === null ? null : formatUnits(raw.received_amount_units, decimals), confirmed_received_amount: raw.confirmed_amount_units === null ? null : formatUnits(raw.confirmed_amount_units, decimals), late: !!(raw.received_at && raw.received_at > raw.expires_at) };
+        if (raw.payment_hash) {
+            payment.payment_hash = raw.payment_hash;
+            payment.late = false;
+        }
         if (raw.settlement)
             payment.settlement = { ...raw.settlement, network_fee_currency: net.native_symbol, status: type === 'settlement.submitted' ? 'broadcast' : raw.settlement.status };
         return { payment };
+    }
+    async function recordFiberConfirmation(row) {
+        const occurredAt = Date.parse(row.paid_at);
+        const e = await endpoint(row.merchant_id);
+        const snapshot = {id:row.id,reference:row.reference,amount_units:row.amount_units,currency:'CKB',
+            network:'fiber-testnet',chain_id:null,token_contract:null,decimals:8,address:null,status:'paid',
+            created_at:row.created_at,expires_at:row.expires_at,received_at:row.paid_at,
+            received_amount_units:row.amount_units,confirmed_amount_units:row.amount_units,payment_hash:row.payment_hash,livemode:false};
+        await db.prepare("INSERT OR IGNORE INTO webhook_signals(payment_id,merchant_id,type,occurred_at,endpoint_version,snapshot) VALUES(?,?,'payment.confirmed',?,?,?)")
+            .run(row.id,row.merchant_id,occurredAt,e?.enabled && e.updated_at<=occurredAt ? e.version : null,JSON.stringify(snapshot));
     }
     async function capture(paymentId) {
         await db.transaction(async () => {
@@ -99,7 +113,7 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             const signals = await db.prepare('SELECT * FROM webhook_signals WHERE processed=0' + filter +
                 ' ORDER BY id LIMIT 200' + (db.dialect === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : '')).all(...(paymentId ? [paymentId] : []));
             for (const signal of signals) {
-                const id = 'evt_' + randomUUID(), raw = JSON.parse(signal.snapshot), body = JSON.stringify({ id, type: signal.type, created_at: new Date(signal.occurred_at).toISOString(), livemode: true, api_version: '1', data: payload(signal.type, raw) });
+                const id = 'evt_' + randomUUID(), raw = JSON.parse(signal.snapshot), body = JSON.stringify({ id, type: signal.type, created_at: new Date(signal.occurred_at).toISOString(), livemode: raw.livemode !== false, api_version: '1', data: payload(signal.type, raw) });
                 await db.prepare('INSERT INTO webhook_events VALUES(?,?,?,?,?,?,?)').run(id, signal.merchant_id, signal.payment_id, signal.type, signal.occurred_at, body, signal.id);
                 const e = await endpoint(signal.merchant_id);
                 if (e?.enabled && e.version === signal.endpoint_version)
@@ -210,7 +224,7 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             throw fail(404, 'Webhook event not found');
         return { event: JSON.parse(event.payload), deliveries: await db.prepare('SELECT * FROM webhook_deliveries WHERE event_id=? AND merchant_id=? ORDER BY created_at').all(eventId, merchant), attempts: await db.prepare('SELECT a.* FROM webhook_attempts a JOIN webhook_deliveries d ON d.id=a.delivery_id WHERE d.event_id=? AND d.merchant_id=? ORDER BY a.started_at').all(eventId, merchant) };
     }
-    return { settings, configure, testEvent, replay, events, deliveries, detail, capture, tick, deliverPaymentConfirmation };
+    return { settings, configure, testEvent, replay, events, deliveries, detail, capture, tick, deliverPaymentConfirmation, recordFiberConfirmation };
 }
 export function installWebhookRoutes(app, { auth, webhooks }) {
     app.get('/api/v1/webhooks', auth, async (req, res) => res.json(await webhooks.settings(req.merchant.id)));
