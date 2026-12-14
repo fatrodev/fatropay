@@ -21,3 +21,13 @@ Fatropay verifies the returned invoice network, amount, and payment hash before 
 ## Verification
 
 Run `node --test test/fiber-checkout.test.js` for the automated integration test. It simulates Fiber RPC and verifies interrupted-response recovery, merchant isolation, amount mismatches, signed webhook delivery, duplicate checks, and expiry. A live demo requires an actual testnet sender, receiving node, and funded channel route. Preserve the payment hash and matching webhook event ID when recording it.
+
+### Live test on December 14, 2026
+
+Two Fiber v0.10.1 nodes exchanged **1 test CKB** over a funded Pudge testnet channel. The sender returned `Success`, Fatropay read `Paid` from the receiving node, and a local merchant webhook receiver accepted and verified one signed `payment.confirmed` event. Rechecking the settled link left the event count at one.
+
+- Fiber payment hash: `0x556b34b130358d9b17dedaa9cf6f1f411a124512bf48878db2991c1ee74dd97e`
+- [CKB testnet channel funding transaction](https://pudge.explorer.nervos.org/transaction/0x5bc91f3e0bfc2ba45e686e72e819dd091b5ccac82f4873d5fc92be2777b4112f)
+- Fatropay webhook event: `evt_a3b41711-7521-4a33-b48a-682a82214077`
+
+The payment hash identifies the off-chain transfer. The explorer link identifies the on-chain funding transaction for its channel. The demo used a localhost webhook receiver and the same Fatropay signing and delivery queue used for merchant webhooks.
