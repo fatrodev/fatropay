@@ -336,7 +336,7 @@ function tokenLabel(amount, symbol, assetId) {
 function merchantPaymentStatus(payment) {
   if (['paid', 'late_payment'].includes(payment.checkout_status) ||
       ['paid', 'sweeping', 'swept', 'sweep_failed'].includes(payment.status)) return 'complete';
-  return payment.checkout_status === 'expired' ? 'expired' : 'funding';
+  return ['expired','cancelled'].includes(payment.checkout_status || payment.status) ? 'expired' : 'funding';
 }
 
 const paymentLabels = { complete:'Complete', expired:'Expired', funding:'Funding' };
@@ -373,7 +373,7 @@ function renderMerchantPaymentDetails(payment) {
   const date = value => value ? new Date(value).toLocaleString() : '';
   const fields = [
     ['Reference', payment.reference], ['Payment ID', payment.id],
-    ['Network', payment.network_name], ['Deposit address', payment.address],
+    ['Network', payment.network_name], ['Deposit address', payment.address], ['Fiber payment hash', payment.payment_hash],
     ['Receiving wallet', payment.settlement_wallet],
     ['Platform fee', payment.platform_fee == null ? '' : payment.platform_fee + ' ' + payment.currency + (Number.isInteger(payment.fee_bps) ? ' (' + payment.fee_bps / 100 + '%)' : '')],
     ['Created', date(payment.created_at)], ['Expires', date(payment.expires_at)],
@@ -428,12 +428,55 @@ let paymentsLoading;
 function loadPayments() {
   if (paymentsLoading) return paymentsLoading;
   if (!paymentsLoaded) showActivityState($('#rows'), 'Loading payments…', true);
-  paymentsLoading = api('/payments').then(({data}) => renderPayments(data)).catch(error => {
+  paymentsLoading = Promise.all([
+    api('/payments'),
+    api('/fiber-checkout').catch(()=>null)
+  ]).then(([payments,fiber])=>{
+    $('#fiber-payment-choice').hidden = !fiber?.enabled;
+    if (!fiber?.enabled) showFiberPaymentMethod(false);
+    renderPayments([...payments.data,...(fiber?.data || [])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))));
+  }).catch(error => {
     if (!paymentsLoaded) showActivityState($('#rows'), 'Could not load payments. Pull down to retry.');
     throw error;
   }).finally(() => { paymentsLoading = undefined; });
   return paymentsLoading;
 }
+
+function showFiberPaymentMethod(fiber) {
+  $('#payment-crypto-fields').hidden = fiber;
+  $('#payment-fiber-fields').hidden = !fiber;
+  $('#payment-method-fiber').setAttribute('aria-pressed',String(fiber));
+  $('#payment-method-crypto').setAttribute('aria-pressed',String(!fiber));
+}
+for (const [id,fiber] of [['#payment-method-crypto',false],['#payment-method-fiber',true]]) {
+  $(id).onclick = () => {
+    $('#payment-result').replaceChildren();
+    $('#payment-message').textContent = '';
+    showFiberPaymentMethod(fiber);
+  };
+}
+let fiberDraft;
+$('#create-fiber-payment').onsubmit = async event => {
+  event.preventDefault();
+  const form = event.currentTarget, button = event.submitter;
+  if (button.disabled) return;
+  button.disabled = true;
+  const body = JSON.stringify({reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value});
+  if (fiberDraft?.body !== body) fiberDraft = {body,key:crypto.randomUUID()};
+  const status = $('#payment-message');
+  status.textContent = 'Creating Fiber invoice…';
+  try {
+    const payment = await api('/fiber-checkout',{method:'POST',body,headers:{'Idempotency-Key':fiberDraft.key}});
+    const link = element('a','Open Fiber payment link','checkout-link');
+    link.href = payment.checkout_url;
+    $('#payment-result').replaceChildren(link,...paymentLinkActions(payment,status).slice(0,1));
+    status.textContent = 'Fiber payment link ready.';
+    fiberDraft = undefined;
+    form.reset();
+    void loadPayments().catch(()=>{});
+  } catch (error) { status.textContent = error.message; }
+  finally {button.disabled = false;}
+};
 
 function load() {
   if (loading) return loading;

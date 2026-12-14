@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Pay with Fiber · Fatropay</title>
+  <link rel="stylesheet" href="/checkout.css">
+  <link rel="stylesheet" href="/fiber-checkout.css">
+  <link rel="stylesheet" href="/icons.css">
+  <link rel="stylesheet" href="/cookie-notice.css">
+  <link rel="icon" href="/favicon-96.png" type="image/png" sizes="96x96">
+  <script defer src="/cookie-notice.js"></script>
+  <script defer src="/fiber-checkout.js"></script>
+</head>
+<body>
+  <header class="brand"><a href="/">◈ fatropay</a><span>Fiber Testnet</span></header>
+  <main class="checkout fiber-checkout">
+    <h1 id="fiber-heading">Pay with Fiber</h1>
+    <p id="fiber-merchant" class="muted"></p>
+    <p id="fiber-reference" class="muted"></p>
+    <p id="fiber-total" class="fiber-total"></p>
+    <div id="fiber-payment-instructions" hidden>
+      <img id="fiber-qr" width="216" height="216" alt="Fiber payment invoice QR code">
+      <p class="muted">Scan with a Fiber testnet wallet or copy the invoice. Use test CKB.</p>
+      <button id="fiber-copy" type="button">Copy Fiber invoice</button>
+      <p id="fiber-copy-status" role="status"></p>
+    </div>
+    <svg id="fiber-paid-icon" class="ui-icon" aria-hidden="true" hidden><use href="/icons.svg#check"></use></svg>
+    <p id="fiber-status" role="status">Loading payment…</p>
+    <button id="fiber-retry" type="button" class="secondary" hidden>Check payment status</button>
+    <footer>Powered by Fatropay</footer>
+  </main>
+</body>
+</html>

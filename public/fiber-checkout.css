@@ -1,0 +1,8 @@
+.fiber-checkout {text-align:center}
+.fiber-checkout [hidden] {display:none!important}
+.fiber-checkout .fiber-total {font-size:clamp(1.7rem,7vw,2.5rem);font-weight:700;overflow-wrap:anywhere;margin:14px 0}
+#fiber-reference,#fiber-merchant {overflow-wrap:anywhere}
+#fiber-qr {display:block;margin:20px auto 12px;background:white;padding:8px;border-radius:15px;max-width:100%;height:auto}
+#fiber-paid-icon {width:60px;height:60px;margin:12px auto;color:#a2f9a1;border-radius:50%;padding:12px;background:#24482a}
+#fiber-copy-status:empty {display:none}
+#fiber-status {margin:15px 0;font-weight:650}
