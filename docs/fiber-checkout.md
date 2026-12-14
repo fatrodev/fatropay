@@ -1,0 +1,23 @@
+# Pay with Fiber
+
+Fatropay already provides merchant accounts, hosted crypto checkout, payment activity, and signed webhooks. This integration adds a dedicated **Fiber Testnet** payment method to the existing Create payment screen. Test checkout amounts are entered directly in CKB. The feature is opt-in and does not add a CKB wallet balance, a production settlement rail, or support for stablecoins.
+
+## Run the demo
+
+1. Start a [Fiber testnet node](https://www.fiber.world/docs/quick-start/run-a-node/rust) with the invoice RPC module enabled. Keep the RPC private. Configure a funded route from a sender to the receiving node for the payment demonstration.
+2. Set `FIBER_RPC_URL=http://127.0.0.1:8227` in the standard Fatropay runtime. A remote node needs an HTTPS endpoint with a bearer-token gateway and `FIBER_RPC_TOKEN`. Leave the URL unset on instances where the feature should be hidden.
+3. If using PostgreSQL, apply `npm run db:migrate` to the intended test database. Local SQLite creates the schema when Fiber is enabled.
+4. Sign into Fatropay, configure a merchant webhook, and choose **Create payment → Fiber Testnet**. Enter an order reference and a positive amount in test CKB.
+5. Open the customer link. Copy the invoice or scan its QR code and pay from a Fiber testnet sender.
+6. Verify the checkout shows **Payment confirmed**. In the merchant webhooks log, compare the event's `data.payment.payment_hash` with the hash shown under the payment details. A scheduled webhook worker is required for delivery. The standalone Fatropay server runs this worker automatically. Hosted setups can use their configured `/api/cron/webhooks` runner.
+7. Create an unpaid invoice and let it expire. Verify the checkout reports expiry and the webhook log contains no confirmation for that payment.
+
+## API
+
+Authenticated merchants can create a checkout with `POST /api/v1/fiber-checkout`. Send an `Idempotency-Key` header and JSON containing `amount` as a decimal CKB string and `reference` as a merchant order reference. The response contains the hosted `checkout_url`, encoded `invoice`, and Fiber `payment_hash`. Reusing the same key and terms returns the same checkout. `GET /api/v1/fiber-checkout` lists the merchant's Fiber checkouts.
+
+Fatropay verifies the returned invoice network, amount, and payment hash before trusting node responses. Only the node's `Paid` state produces `payment.confirmed`. The order update and webhook signal are saved together. Test events use `livemode: false`. A webhook retry keeps the same event ID so merchants can deduplicate deliveries.
+
+## Verification
+
+Run `node --test test/fiber-checkout.test.js` for the automated integration test. It simulates Fiber RPC and verifies interrupted-response recovery, merchant isolation, amount mismatches, signed webhook delivery, duplicate checks, and expiry. A live demo requires an actual testnet sender, receiving node, and funded channel route. Preserve the payment hash and matching webhook event ID when recording it.
