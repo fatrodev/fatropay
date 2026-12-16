@@ -90,6 +90,7 @@ try{
   await client.query(readFileSync(new URL('../supabase/migrations/202612140001_fiber_checkout.sql',import.meta.url),'utf8'));
   console.log('Fiber checkout schema installed.');
  }
+ await client.query(readFileSync(new URL('../supabase/migrations/202612160001_stellar_checkout.sql',import.meta.url),'utf8'));
  await client.query('COMMIT');
 }catch(error){await client.query('ROLLBACK');console.error('Migration failed:',error.code||error.message);process.exitCode=1;}
 finally{client.release();await pool.end();}

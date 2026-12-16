@@ -37,6 +37,7 @@ import { settlement } from './settlement.js';
 import { networks, mainnetNetworks, assetNetwork } from './networks.js';
 import { bitcoinService } from './bitcoin.js';
 import { installCheckout, checkoutState, paymentCheckoutApi } from './checkout.js';
+import { installStellarCheckout } from './stellar-checkout.js';
 import { installFiberCheckout } from './fiber-checkout.js';
 import { installUsdCheckout } from './usd-checkout.js';
 import { chainService } from './chain-service.js';
@@ -59,7 +60,7 @@ async function addColumn(db, table, name, definition) {
     if (!(await db.prepare(`PRAGMA table_info(${table})`).all()).some(column => column.name === name))
         await db.initializeSqliteSchema(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
 }
-export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, oneInchApiKey, uniswapApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, fiber, openRegistration = true }) {
+export async function createApp({ dbPath, environment = 'mainnet', masterKey, adminToken, provider, chainId = 1, confirmations = 12, feeBps = 50, minimumFeeCents = 0, secureCookies = false, tokens, bscProvider, bitcoinProvider, bitcoinConfirmations = 6, providers = {}, priceFeed = async () => ({}), priceHistory, priceHistorySource, qiePayoutContract, qieIdResolver, walletConnect, swapApiKey, changeNowApiKey, simpleSwapApiKey, changellyPrivateKey, swapsXyzApiKey, oneInchApiKey, uniswapApiKey, zeroXApiKey, rangoApiKey, swapKitApiKey, bridgersSourceFlag, cowSwapEnabled, liquidMeshApiKey, liquidMeshSigningKey, thorchainEnabled, now = Date.now, paymentTtlMinutes = 30, chainDrivers = {}, bitcoinBackend = 'core', bitcoinAlchemyRpc, bchRpc, solanaRpc, tronUrl, tronApiKey, webhookOptions = {}, database, cronSecret, autoSweep = true, trustProxy = false, sendAccountEmail, requireEmailVerification = Boolean(sendAccountEmail), draftCheckout, lookupSiteTxt, fiber, stellar, openRegistration = true }) {
     if (!Number.isInteger(paymentTtlMinutes) || paymentTtlMinutes < 5 || paymentTtlMinutes > 1440)
         throw Error('Payment TTL must be between 5 and 1440 minutes');
     if (!adminToken || adminToken.length < 32)
@@ -529,7 +530,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     const walletDeposits = sendAccountEmail && !testnet
         ? walletDepositAlerts({ db, assets, enabled:chainEnabled, walletActivity, alerts, now }) : null;
     const fiberCheckout = await installFiberCheckout(app,{db,auth,config:fiber,secret:masterKey,webhooks,now,ttlMinutes:paymentTtlMinutes});
-    installWorkerRoutes(app, { db, settlements, webhooks, cronSecret, autoSweep,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout });
+    const stellarCheckout = await installStellarCheckout(app,{db,auth,config:stellar,webhooks,now,ttlMinutes:paymentTtlMinutes});
+    installWorkerRoutes(app, { db, settlements, webhooks, cronSecret, autoSweep,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout,stellarCheckout });
     installCheckout(app, { db, auth, assetFor, settlements, webhooks, autoSweep, now });
     app.get('/developers/checkout', (req, res) => {
         res.sendFile(new URL('../public/developers/checkout/index.html', import.meta.url).pathname);
@@ -542,5 +544,5 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             console.error('Request failed:', err.code || err.name);
         res.status(err.status || (err.type === 'entity.parse.failed' ? 400 : 503)).json({ error: err.status ? err.message : err.type === 'entity.parse.failed' ? 'Invalid JSON' : 'Service unavailable; retry safely with the same request' });
     });
-    return { app, db, settlements, wallets, assets, bitcoin, services, webhooks,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout,networkLabel };
+    return { app, db, settlements, wallets, assets, bitcoin, services, webhooks,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout,stellarCheckout,networkLabel };
 }

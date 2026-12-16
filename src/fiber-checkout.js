@@ -44,7 +44,7 @@ export async function installFiberCheckout(app,{db,auth,config,secret,webhooks,n
                     const paidAt = status === 'paid' ? new Date(now()).toISOString() : null;
                     const change = await db.prepare("UPDATE fiber_invoices SET status=?,paid_at=? WHERE id=? AND status IN ('open','received')")
                         .run(status,paidAt,current.id);
-                    if (change.changes && paidAt) await webhooks.recordFiberConfirmation({...current,paid_at:paidAt});
+                    if (change.changes && paidAt) await webhooks.recordTestnetConfirmation({...current,paid_at:paidAt},{currency:'CKB',network:'fiber-testnet',decimals:8});
                 })();
             },{ttlMs:20000});
         } catch (error) {

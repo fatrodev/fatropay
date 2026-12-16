@@ -26,9 +26,9 @@ export async function assertDatabaseLease(){
  }
 }
 
-export function installWorkerRoutes(app,{db,settlements,webhooks,cronSecret,autoSweep=true,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout}){
+export function installWorkerRoutes(app,{db,settlements,webhooks,cronSecret,autoSweep=true,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout,stellarCheckout}){
  const authorized=req=>typeof cronSecret==='string'&&cronSecret.length>=32&&timingSafeEqual(hash(req.headers.authorization||''),hash('Bearer '+cronSecret));
- for(const [name,run] of Object.entries({settlements:async()=>{await withdrawals?.tick({budgetMs:10000});await schedules?.tick({budgetMs:10000});await treasury?.tick({budgetMs:8000});await settlements.tick({budgetMs:30000,autoSweep});},webhooks:async()=>{await fiberCheckout?.tick();await webhooks.tick();await walletDeposits?.tick().catch(()=>{});await alerts?.tick();}})){
+ for(const [name,run] of Object.entries({settlements:async()=>{await withdrawals?.tick({budgetMs:10000});await schedules?.tick({budgetMs:10000});await treasury?.tick({budgetMs:8000});await settlements.tick({budgetMs:30000,autoSweep});},webhooks:async()=>{await Promise.allSettled([fiberCheckout?.tick(),stellarCheckout?.tick()]);await webhooks.tick();await walletDeposits?.tick().catch(()=>{});await alerts?.tick();}})){
   app.get('/api/cron/'+name,async(req,res)=>{
    res.set('Cache-Control','no-store');
    if(!authorized(req))return res.status(401).json({error:'Invalid scheduler credentials'});
