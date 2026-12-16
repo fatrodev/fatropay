@@ -376,7 +376,7 @@ function renderMerchantPaymentDetails(payment) {
   const date = value => value ? new Date(value).toLocaleString() : '';
   const fields = [
     ['Reference', payment.reference], ['Payment ID', payment.id],
-    ['Network', payment.network_name], ['Deposit address', payment.address], ['Fiber payment hash', payment.payment_hash],
+    ['Network', payment.network_name], ['Deposit address', payment.address], ['Payment hash', payment.payment_hash], ['Memo', payment.memo],
     ['Receiving wallet', payment.settlement_wallet],
     ['Platform fee', payment.platform_fee == null ? '' : payment.platform_fee + ' ' + payment.currency + (Number.isInteger(payment.fee_bps) ? ' (' + payment.fee_bps / 100 + '%)' : '')],
     ['Created', date(payment.created_at)], ['Expires', date(payment.expires_at)],
@@ -433,11 +433,16 @@ function loadPayments() {
   if (!paymentsLoaded) showActivityState($('#rows'), 'Loading payments…', true);
   paymentsLoading = Promise.all([
     api('/payments'),
-    api('/fiber-checkout').catch(()=>null)
-  ]).then(([payments,fiber])=>{
-    $('#fiber-payment-choice').hidden = !fiber?.enabled;
-    if (!fiber?.enabled) showFiberPaymentMethod(false);
-    renderPayments([...payments.data,...(fiber?.data || [])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))));
+    api('/fiber-checkout').catch(()=>null),
+    api('/stellar-checkout').catch(()=>null)
+  ]).then(([payments,fiber,stellar])=>{
+    $('#fiber-payment-choice').hidden = !(fiber?.enabled || stellar?.enabled);
+    $('#payment-method-fiber').hidden = !fiber?.enabled;
+    $('#payment-method-stellar').hidden = !stellar?.enabled;
+    testnetCurrency.stellar = stellar?.currency;
+    if ((checkoutMethod==='fiber' && !fiber?.enabled) || (checkoutMethod==='stellar' && !stellar?.enabled))
+      showCheckoutMethod('crypto');
+    renderPayments([...payments.data,...(fiber?.data || []),...(stellar?.data || [])].sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))));
   }).catch(error => {
     if (!paymentsLoaded) showActivityState($('#rows'), 'Could not load payments. Pull down to retry.');
     throw error;
@@ -445,39 +450,51 @@ function loadPayments() {
   return paymentsLoading;
 }
 
-function showFiberPaymentMethod(fiber) {
-  $('#payment-crypto-fields').hidden = fiber;
-  $('#payment-fiber-fields').hidden = !fiber;
-  $('#payment-method-fiber').setAttribute('aria-pressed',String(fiber));
-  $('#payment-method-crypto').setAttribute('aria-pressed',String(!fiber));
+const testnetCurrency = {fiber:'CKB',stellar:'XLM'};
+let checkoutMethod = 'crypto', testnetDraft;
+function showCheckoutMethod(method) {
+  checkoutMethod = method;
+  $('#payment-crypto-fields').hidden = method!=='crypto';
+  $('#payment-fiber-fields').hidden = method==='crypto';
+  for (const name of ['crypto','fiber','stellar'])
+    $('#payment-method-'+name).setAttribute('aria-pressed',String(method===name));
+  if (method!=='crypto') {
+    const label = method==='fiber' ? 'Fiber' : 'Stellar';
+    $('#payment-testnet-description').textContent = 'Create a payment link on '+label+' Testnet.';
+    $('#payment-testnet-amount-label').textContent = 'Amount in test '+testnetCurrency[method];
+    $('#fiber-order-amount').pattern = '[0-9]{1,10}([.][0-9]{1,'+(method==='fiber'?8:7)+'})?';
+  }
 }
-for (const [id,fiber] of [['#payment-method-crypto',false],['#payment-method-fiber',true]]) {
-  $(id).onclick = () => {
+for (const method of ['crypto','fiber','stellar']) {
+  $('#payment-method-'+method).onclick = () => {
     $('#payment-result').replaceChildren();
     $('#payment-message').textContent = '';
-    showFiberPaymentMethod(fiber);
+    showCheckoutMethod(method);
   };
 }
-let fiberDraft;
 $('#create-fiber-payment').onsubmit = async event => {
   event.preventDefault();
-  const form = event.currentTarget, button = event.submitter;
-  if (button.disabled) return;
+  const form = event.currentTarget, button = event.submitter, method = checkoutMethod;
+  if (button.disabled || method==='crypto') return;
   button.disabled = true;
   const body = JSON.stringify({reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value});
-  if (fiberDraft?.body !== body) fiberDraft = {body,key:crypto.randomUUID()};
+  if (testnetDraft?.body !== body || testnetDraft.method !== method)
+    testnetDraft = {body,method,key:crypto.randomUUID()};
   const status = $('#payment-message');
-  status.textContent = 'Creating Fiber invoice…';
+  const label = method==='fiber' ? 'Fiber' : 'Stellar';
+  status.textContent = 'Creating '+label+' checkout…';
   try {
-    const payment = await api('/fiber-checkout',{method:'POST',body,headers:{'Idempotency-Key':fiberDraft.key}});
-    const link = element('a','Open Fiber payment link','checkout-link');
-    link.href = payment.checkout_url;
-    $('#payment-result').replaceChildren(link,...paymentLinkActions(payment,status).slice(0,1));
-    status.textContent = 'Fiber payment link ready.';
-    fiberDraft = undefined;
-    form.reset();
+    const payment = await api('/'+method+'-checkout',{method:'POST',body,headers:{'Idempotency-Key':testnetDraft.key}});
+    testnetDraft = undefined;
+    if (checkoutMethod===method) {
+      const link = element('a','Open '+label+' payment link','checkout-link');
+      link.href = payment.checkout_url;
+      $('#payment-result').replaceChildren(link,...paymentLinkActions(payment,status).slice(0,1));
+      status.textContent = label+' payment link ready.';
+      form.reset();
+    }
     void loadPayments().catch(()=>{});
-  } catch (error) { status.textContent = error.message; }
+  } catch (error) {if (checkoutMethod===method) status.textContent = error.message;}
   finally {button.disabled = false;}
 };
 

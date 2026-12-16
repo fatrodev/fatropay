@@ -213,6 +213,7 @@
   <p id="receive-message" data-operation-message role="status" aria-live="polite"></p>
 </dialog><dialog id="payment-modal" class="wallet-modal" aria-labelledby="payment-modal-title"><div class="modal-heading"><h2 id="payment-modal-title">Create a payment</h2><button class="close-modal" type="button" data-close-modal aria-label="Close create a payment"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#close"></use></svg></button></div><div id="fiber-payment-choice" class="schedule-actions" hidden>
     <button id="payment-method-crypto" class="secondary" type="button" aria-pressed="true">Crypto checkout</button>
+    <button id="payment-method-stellar" class="secondary" type="button" aria-pressed="false" hidden>Stellar Testnet</button>
     <button id="payment-method-fiber" class="secondary" type="button" aria-pressed="false">Fiber Testnet</button>
 </div><div id="payment-crypto-fields"><p class="muted">Enter a USD amount and reference to create a payment link. Your customer chooses a token and network.</p><p id="payment-window" class="muted"></p><form id="create"><label class="sr-only" for="reference">Order reference</label><input id="reference" name="reference" placeholder="Order reference" maxlength="200" required><label class="sr-only" for="amount">Amount in USD</label><input id="amount" name="usd_amount" placeholder="Amount in USD (e.g. 25.00)" inputmode="decimal" pattern="[0-9]+([.][0-9]{1,2})?" required><p id="payment-fee-preview" class="activity-message" role="status"></p><fieldset class="payment-token-options"><legend>Accepted tokens</legend>
     <div class="payment-token-modes">
@@ -226,11 +227,11 @@
     </div>
 </fieldset><button id="create-button">Create payment <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="/icons.svg#plus"></use></svg></button></form>
 </div><div id="payment-fiber-fields" hidden>
-    <p class="muted">Create a Fiber invoice for an exact amount of test CKB.</p>
+    <p id="payment-testnet-description" class="muted"></p>
     <form id="create-fiber-payment">
         <div><label for="fiber-order-reference">Order reference</label><input id="fiber-order-reference" required maxlength="120" placeholder="e.g. Order 1042"></div>
-        <div><label for="fiber-order-amount">Amount in test CKB</label><input id="fiber-order-amount" required inputmode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,8})?" placeholder="0.00"></div>
-        <button type="submit">Create Fiber payment link</button>
+        <div><label for="fiber-order-amount" id="payment-testnet-amount-label">Amount</label><input id="fiber-order-amount" required inputmode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,8})?" placeholder="0.00"></div>
+        <button type="submit">Create test payment link</button>
     </form>
 </div>
 <p id="payment-message" data-operation-message role="status" aria-live="polite"></p><div id="payment-result" role="status" aria-live="polite"></div></dialog><dialog id="withdraw-modal" class="wallet-modal" aria-labelledby="withdraw-modal-title">
@@ -559,4 +560,4 @@
         <button id="draft-preview-confirm" type="button">Confirm schedule</button>
     </div>
 </dialog>
-<script src="/wallet-assets.js?v=partial-wallet-total"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=relay-sdk"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=fiber-checkout"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=uniswap-estimate"></script></body></html>
+<script src="/wallet-assets.js?v=partial-wallet-total"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=relay-sdk"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=stellar-checkout"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=uniswap-estimate"></script></body></html>

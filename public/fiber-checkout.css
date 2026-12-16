@@ -6,3 +6,5 @@
 #fiber-paid-icon {width:60px;height:60px;margin:12px auto;color:#a2f9a1;border-radius:50%;padding:12px;background:#24482a}
 #fiber-copy-status:empty {display:none}
 #fiber-status {margin:15px 0;font-weight:650}
+#stellar-payment dd {margin:4px 0 12px;overflow-wrap:anywhere}
+#stellar-copy-status:empty {display:none}

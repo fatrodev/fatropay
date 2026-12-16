@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Pay with Stellar · Fatropay</title>
+<link rel="stylesheet" href="/checkout.css">
+<link rel="stylesheet" href="/fiber-checkout.css">
+<link rel="stylesheet" href="/cookie-notice.css">
+<script defer src="/cookie-notice.js"></script>
+<script defer src="/stellar-checkout.js"></script>
+</head>
+<body>
+<header class="brand"><a href="/">◈ fatropay</a><span>Stellar Testnet</span></header>
+<main class="checkout fiber-checkout">
+  <h1 id="stellar-heading">Pay with Stellar</h1>
+  <p id="stellar-merchant" class="muted"></p>
+  <p id="stellar-reference" class="muted"></p>
+  <p id="stellar-amount" class="fiber-total"></p>
+  <section id="stellar-payment" hidden>
+    <img id="fiber-qr" width="216" height="216" alt="Stellar payment request QR code">
+    <p>Scan with a Stellar Testnet wallet or enter the payment details below. Include the exact text memo.</p>
+    <dl>
+      <dt>Destination account</dt><dd id="stellar-address"></dd>
+      <dt>Text memo</dt><dd id="stellar-memo"></dd>
+      <dt id="stellar-issuer-label" hidden>USDC issuer</dt><dd id="stellar-issuer" hidden></dd>
+    </dl>
+    <button id="stellar-copy" type="button">Copy payment request</button>
+    <p id="stellar-copy-status" role="status"></p>
+  </section>
+  <p id="stellar-status" role="status">Loading payment…</p>
+  <a id="stellar-proof" hidden>View testnet transaction</a>
+  <footer>Powered by Fatropay</footer>
+</main>
+</body>
+</html>
