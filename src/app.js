@@ -37,6 +37,7 @@ import { settlement } from './settlement.js';
 import { networks, mainnetNetworks, assetNetwork } from './networks.js';
 import { bitcoinService } from './bitcoin.js';
 import { installCheckout, checkoutState, paymentCheckoutApi } from './checkout.js';
+import { installFiberCheckout } from './fiber-checkout.js';
 import { installUsdCheckout } from './usd-checkout.js';
 import { chainService } from './chain-service.js';
 import { utxoDriver } from './utxo-driver.js';
@@ -236,7 +237,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     app.use((req, res, next) => {
         if (req.method === 'POST' && ['/api/v1/qie-swaps/authorize', '/api/v1/wallet-swaps/authorize'].includes(req.path))
             return parseSwapAuthorization(req, res, next);
-        const parser = req.method === 'POST' && ['/api/v1/checkout-builder/draft', '/api/v1/checkout-builder/chats', '/api/v1/invoices'].includes(req.path) ? parseCheckoutDraft : parseJson;
+        const parser = req.method === 'POST' && ['/api/v1/checkout-builder/draft', '/api/v1/checkout-builder/chats', '/api/v1/invoices', '/api/v1/fiber-checkout'].includes(req.path) ? parseCheckoutDraft : parseJson;
         parser(req, res, next);
     });
     app.use((req, res, next) => {
@@ -524,7 +525,8 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     installWithdrawalRoutes(app,{requireSession,requireTransactionPin,authorizeTransaction,withdrawals,getQuotes,changellyFunding});
     const walletDeposits = sendAccountEmail && !testnet
         ? walletDepositAlerts({ db, assets, enabled:chainEnabled, walletActivity, alerts, now }) : null;
-    installWorkerRoutes(app, { db, settlements, webhooks, cronSecret, autoSweep,withdrawals,treasury,schedules,alerts,walletDeposits });
+    const fiberCheckout = await installFiberCheckout(app,{db,auth,config:fiber,secret:masterKey,webhooks,now,ttlMinutes:paymentTtlMinutes});
+    installWorkerRoutes(app, { db, settlements, webhooks, cronSecret, autoSweep,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout });
     installCheckout(app, { db, auth, assetFor, settlements, webhooks, autoSweep, now });
     app.get('/developers/checkout', (req, res) => {
         res.sendFile(new URL('../public/developers/checkout/index.html', import.meta.url).pathname);
@@ -537,5 +539,5 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
             console.error('Request failed:', err.code || err.name);
         res.status(err.status || (err.type === 'entity.parse.failed' ? 400 : 503)).json({ error: err.status ? err.message : err.type === 'entity.parse.failed' ? 'Invalid JSON' : 'Service unavailable; retry safely with the same request' });
     });
-    return { app, db, settlements, wallets, assets, bitcoin, services, webhooks,withdrawals,treasury,schedules,alerts,walletDeposits,networkLabel };
+    return { app, db, settlements, wallets, assets, bitcoin, services, webhooks,withdrawals,treasury,schedules,alerts,walletDeposits,fiberCheckout,networkLabel };
 }

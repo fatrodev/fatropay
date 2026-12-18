@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createDecipheriv, createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { verifyWebhook } from '../src/webhook-signatures.js';
@@ -81,4 +81,74 @@ test('Fiber testnet confirms only a settled invoice and queues one signed webhoo
         await webhooks.tick();
         assert.equal(sent.length,1);
     } finally {await db.close();}
+});
+
+test('Fiber fulfillment gates downloads, grants credit metadata and authorizes hold resolution', async () => {
+    let now = Date.now();
+    const invoices = new Map(), paymentSecrets = new Map();
+    const fetcher = async (_url,options) => {
+        const {id,method,params:[params]} = JSON.parse(options.body);
+        let result;
+        if (method === 'new_invoice') {
+            const hash = params.payment_hash ?? '0x'+createHash('sha256').update(Buffer.from(params.payment_preimage.slice(2),'hex')).digest('hex');
+            assert.equal(Boolean(params.payment_hash),!params.payment_preimage);
+            result = {invoice_address:'fibt1'+hash.slice(2),status:'Open',
+                invoice:{currency:'Fibt',amount:params.amount,data:{timestamp:'0x'+now.toString(16),payment_hash:hash}}};
+            invoices.set(hash,result);
+            if (params.payment_preimage) paymentSecrets.set(hash,params.payment_preimage.slice(2));
+        } else if (method === 'get_invoice') {
+            result = invoices.get(params.payment_hash);
+        } else {
+            const invoice = invoices.get(params.payment_hash);
+            if (method === 'settle_invoice') {
+                assert.equal(invoice.status,'Received');
+                assert.equal('0x'+createHash('sha256').update(Buffer.from(params.payment_preimage.slice(2),'hex')).digest('hex'),params.payment_hash);
+                invoice.status = 'Paid';
+            } else {
+                assert.equal(method,'cancel_invoice');
+                assert.equal(params.payment_preimage,undefined);
+                invoice.status = 'Cancelled';
+            }
+            result = null;
+        }
+        return Response.json({jsonrpc:'2.0',id,result});
+    };
+    const admin = 'admin'.repeat(12);
+    const {app,db,webhooks,fiberCheckout} = await createApp({dbPath:':memory:',masterKey:'ab'.repeat(32),adminToken:admin,
+        now:()=>now,fiber:{url:'http://127.0.0.1:8227',fetcher}});
+    const request = client(app);
+    try {
+        const merchant = (await request('/api/admin/merchants',admin,'POST',{name:'Shop'})).body;
+        const other = (await request('/api/admin/merchants',admin,'POST',{name:'Other'})).body;
+        const create = (key,details) => request('/api/v1/fiber-checkout',merchant.api_key,'POST',
+            {amount:'5',reference:key,...details},{'idempotency-key':key});
+        const file = Buffer.from('Paid report').toString('base64');
+        const download = (await create('report',{kind:'download',filename:'report.txt',file})).body;
+        const path = '/api'+download.checkout_url;
+        const encrypted = (await request(path+'/encrypted-file')).body;
+        assert.equal(encrypted.algorithm,'aes-256-gcm');
+        assert.notEqual(encrypted.ciphertext,file);
+        assert.equal((await create('report',{kind:'download',filename:'report.txt',file})).body.id,download.id);
+        const credits = (await create('credits',{kind:'credits',quantity:10})).body;
+        invoices.get(download.payment_hash).status = 'Paid';
+        invoices.get(credits.payment_hash).status = 'Paid';
+        now += 4000;
+        await fiberCheckout.tick();
+        const walletSecret = Buffer.from(paymentSecrets.get(download.payment_hash),'hex');
+        const decipher = createDecipheriv('aes-256-gcm',walletSecret,Buffer.from(encrypted.nonce,'hex'));
+        decipher.setAuthTag(Buffer.from(encrypted.tag,'hex'));
+        assert.equal(Buffer.concat([decipher.update(Buffer.from(encrypted.ciphertext,'base64')),decipher.final()]).toString(),'Paid report');
+        await webhooks.tick();
+        const events = await db.prepare('SELECT snapshot FROM webhook_signals WHERE payment_id=?').all(credits.id);
+        assert.deepEqual(JSON.parse(events[0].snapshot).fulfillment,{type:'credits',quantity:10});
+        const hold = (await create('hold',{kind:'hold'})).body;
+        const resolve = (invoice,key,action) => request('/api/v1/fiber-checkout/'+invoice.id+'/resolve',key,'POST',{action});
+        assert.equal((await resolve(hold,other.api_key,'cancel')).status,404);
+        assert.equal((await resolve(hold,merchant.api_key,'settle')).status,422);
+        invoices.get(hold.payment_hash).status = 'Received';
+        assert.equal((await resolve(hold,merchant.api_key,'settle')).body.status,'paid');
+        const canceled = (await create('cancel',{kind:'hold'})).body;
+        invoices.get(canceled.payment_hash).status = 'Received';
+        assert.equal((await resolve(canceled,merchant.api_key,'cancel')).body.status,'cancelled');
+    } finally { await db.close(); }
 });

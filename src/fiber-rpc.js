@@ -18,7 +18,7 @@ export function fiberRpc({url,token,secret,fetcher=fetch}) {
                 headers:{'Content-Type':'application/json',...(token ? {Authorization:'Bearer '+token} : {})},
                 body:JSON.stringify({jsonrpc:'2.0',id,method,params:[params]})});
             const result = await response.json();
-            if (!response.ok || result.id !== id || result.error || !result.result) throw Error();
+            if (!response.ok || result.id !== id || result.error || !Object.hasOwn(result,'result')) throw Error();
             return result.result;
         } catch { throw unavailable(); }
     }
@@ -33,20 +33,28 @@ export function fiberRpc({url,token,secret,fetcher=fetch}) {
         return {invoice,timestamp:Number(data.data.timestamp)};
     }
 
+    const preimageFor = id => createHmac('sha256',secret).update('fatropay:fiber:testnet:'+id).digest();
+
     return {
-        async create({id,units,ttl}) {
-            const preimage = createHmac('sha256',secret).update('fatropay:fiber:testnet:'+id).digest();
+        preimageFor,
+        async create({id,units,ttl,hold}) {
+            const preimage = preimageFor(id);
             const hash = '0x'+createHash('sha256').update(preimage).digest('hex');
             let result;
             try {
                 result = await request('new_invoice',{currency:'Fibt',amount:'0x'+BigInt(units).toString(16),
                     description:'Fatropay checkout '+id,expiry:'0x'+ttl.toString(16),
-                    hash_algorithm:'sha256',payment_preimage:'0x'+preimage.toString('hex')});
+                    hash_algorithm:'sha256',...(hold ? {payment_hash:hash} : {payment_preimage:'0x'+preimage.toString('hex')})});
             } catch {
                 // Recover the same invoice when the node created it but our response was interrupted.
                 result = await request('get_invoice',{payment_hash:hash});
             } finally {preimage.fill(0);}
             return {...check(result,hash,units),hash};
+        },
+        async resolve(row,action) {
+            const params = {payment_hash:row.payment_hash};
+            if (action === 'settle') params.payment_preimage = '0x'+preimageFor(row.id).toString('hex');
+            await request(action === 'settle' ? 'settle_invoice' : 'cancel_invoice',params);
         },
         async status({payment_hash:hash,amount_units:units}) {
             const result = await request('get_invoice',{payment_hash:hash});

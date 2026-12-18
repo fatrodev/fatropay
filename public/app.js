@@ -388,6 +388,24 @@ function openMerchantPayment(payment) {
   const status = $('#merchant-payment-details-status');
   status.textContent = '';
   $('#merchant-payment-details-actions').replaceChildren(...paymentLinkActions(payment, status));
+  if (payment.kind==='hold' && ['open','received'].includes(payment.status)) {
+    for (const action of payment.status==='received' ? ['settle','cancel'] : ['cancel']) {
+      const button = element('button',action==='settle' ? 'Settle payment' : 'Cancel hold','secondary');
+      button.type = 'button';
+      button.onclick = async () => {
+        if (!confirm(action==='settle' ? 'Settle this held payment?' : 'Cancel this payment hold?')) return;
+        button.disabled = true;
+        try {
+          await api('/fiber-checkout/'+payment.id+'/resolve',{method:'POST',body:JSON.stringify({action})});
+          status.textContent = action==='settle' ? 'Payment settled.' : 'Payment hold canceled.';
+          await loadPayments();
+          button.closest('dialog').close();
+        } catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      };
+      $('#merchant-payment-details-actions').append(button);
+    }
+  }
   openWalletModal('merchant-payment-details');
 }
 
@@ -456,14 +474,37 @@ for (const [id,fiber] of [['#payment-method-crypto',false],['#payment-method-fib
   };
 }
 let fiberDraft;
+function showFulfillmentFields() {
+  $('#fiber-credit-fields').hidden = $('#fiber-kind').value !== 'credits';
+  $('#fiber-download-fields').hidden = $('#fiber-kind').value !== 'download';
+}
+$('#fiber-kind').onchange = showFulfillmentFields;
 $('#create-fiber-payment').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget, button = event.submitter;
   if (button.disabled) return;
   button.disabled = true;
-  const body = JSON.stringify({reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value});
-  if (fiberDraft?.body !== body) fiberDraft = {body,key:crypto.randomUUID()};
+  const details = {reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value};
   const status = $('#payment-message');
+  try {
+    details.kind = $('#fiber-kind').value;
+    if (details.kind==='credits') details.quantity = Number($('#fiber-credit-quantity').value);
+    if (details.kind==='download') {
+      const file = $('#fiber-product-file').files[0];
+      if (!file?.size || file.size > 256*1024) throw Error('Choose a file up to 256 KB.');
+      details.filename = file.name;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = '';
+      for (const byte of bytes) binary += String.fromCharCode(byte);
+      details.file = btoa(binary);
+    }
+  } catch (error) {
+    status.textContent = error.message;
+    button.disabled = false;
+    return;
+  }
+  const body = JSON.stringify(details);
+  if (fiberDraft?.body !== body) fiberDraft = {body,key:crypto.randomUUID()};
   status.textContent = 'Creating Fiber invoice…';
   try {
     const payment = await api('/fiber-checkout',{method:'POST',body,headers:{'Idempotency-Key':fiberDraft.key}});
@@ -473,6 +514,7 @@ $('#create-fiber-payment').onsubmit = async event => {
     status.textContent = 'Fiber payment link ready.';
     fiberDraft = undefined;
     form.reset();
+    showFulfillmentFields();
     void loadPayments().catch(()=>{});
   } catch (error) { status.textContent = error.message; }
   finally {button.disabled = false;}

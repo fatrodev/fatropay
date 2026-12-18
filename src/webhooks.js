@@ -89,6 +89,7 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             payment.payment_hash = raw.payment_hash;
             payment.late = false;
         }
+        if (raw.fulfillment) payment.fulfillment = raw.fulfillment;
         if (raw.settlement)
             payment.settlement = { ...raw.settlement, network_fee_currency: net.native_symbol, status: type === 'settlement.submitted' ? 'broadcast' : raw.settlement.status };
         return { payment };
@@ -100,6 +101,7 @@ export async function webhookService({ db, keys, now = Date.now, validateTarget 
             network:'fiber-testnet',chain_id:null,token_contract:null,decimals:8,address:null,status:'paid',
             created_at:row.created_at,expires_at:row.expires_at,received_at:row.paid_at,
             received_amount_units:row.amount_units,confirmed_amount_units:row.amount_units,payment_hash:row.payment_hash,livemode:false};
+        if (row.kind === 'credits') snapshot.fulfillment = {type:'credits',quantity:row.quantity};
         await db.prepare("INSERT OR IGNORE INTO webhook_signals(payment_id,merchant_id,type,occurred_at,endpoint_version,snapshot) VALUES(?,?,'payment.confirmed',?,?,?)")
             .run(row.id,row.merchant_id,occurredAt,e?.enabled && e.updated_at<=occurredAt ? e.version : null,JSON.stringify(snapshot));
     }

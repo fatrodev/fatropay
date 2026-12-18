@@ -26,6 +26,13 @@
       <button id="fiber-copy" type="button">Copy Fiber invoice</button>
       <p id="fiber-copy-status" role="status"></p>
     </div>
+    <form id="fiber-download" hidden>
+      <label for="fiber-preimage">Payment preimage from your Fiber wallet</label>
+      <input id="fiber-preimage" required autocomplete="off" spellcheck="false" maxlength="66" pattern="(0x)?[0-9a-fA-F]{64}">
+      <button type="submit">Unlock and download file</button>
+      <p id="fiber-download-status" role="status"></p>
+    </form>
+    <p id="fiber-credits" hidden></p>
     <svg id="fiber-paid-icon" class="ui-icon" aria-hidden="true" hidden><use href="/icons.svg#check"></use></svg>
     <p id="fiber-status" role="status">Loading payment…</p>
     <button id="fiber-retry" type="button" class="secondary" hidden>Check payment status</button>
