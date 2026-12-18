@@ -238,7 +238,7 @@ export async function createApp({ dbPath, environment = 'mainnet', masterKey, ad
     app.use((req, res, next) => {
         if (req.method === 'POST' && ['/api/v1/qie-swaps/authorize', '/api/v1/wallet-swaps/authorize'].includes(req.path))
             return parseSwapAuthorization(req, res, next);
-        const parser = req.method === 'POST' && ['/api/v1/checkout-builder/draft', '/api/v1/checkout-builder/chats', '/api/v1/invoices'].includes(req.path) ? parseCheckoutDraft : parseJson;
+        const parser = req.method === 'POST' && ['/api/v1/checkout-builder/draft', '/api/v1/checkout-builder/chats', '/api/v1/invoices', '/api/v1/fiber-checkout'].includes(req.path) ? parseCheckoutDraft : parseJson;
         parser(req, res, next);
     });
     app.use((req, res, next) => {

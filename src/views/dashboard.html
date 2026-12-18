@@ -231,6 +231,12 @@
     <form id="create-fiber-payment">
         <div><label for="fiber-order-reference">Order reference</label><input id="fiber-order-reference" required maxlength="120" placeholder="e.g. Order 1042"></div>
         <div><label for="fiber-order-amount" id="payment-testnet-amount-label">Amount</label><input id="fiber-order-amount" required inputmode="decimal" pattern="[0-9]{1,10}([.][0-9]{1,8})?" placeholder="0.00"></div>
+        <div id="fiber-kind-fields" hidden>
+            <label for="fiber-kind">Payment type</label>
+            <select id="fiber-kind"><option value="payment">Standard payment</option><option value="credits">Usage credits</option><option value="download">Paid download</option><option value="hold">Hold until fulfillment</option></select>
+            <div id="fiber-credit-fields" hidden><label for="fiber-credit-quantity">Credits per purchase</label><input id="fiber-credit-quantity" type="number" min="1" max="100000"></div>
+            <div id="fiber-download-fields" hidden><label for="fiber-product-file">File to sell (up to 256 KB)</label><input id="fiber-product-file" type="file"></div>
+        </div>
         <button type="submit">Create test payment link</button>
     </form>
 </div>
@@ -560,4 +566,4 @@
         <button id="draft-preview-confirm" type="button">Confirm schedule</button>
     </div>
 </dialog>
-<script src="/wallet-assets.js?v=partial-wallet-total"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=relay-sdk"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=stellar-checkout"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=uniswap-estimate"></script></body></html>
+<script src="/wallet-assets.js?v=partial-wallet-total"></script><script src="/icons.js"></script><script src="/token-picker.js?v=stacked-tokens"></script><script src="/amount-format.js"></script><script src="/wallet-token.js?v=merchant-payment-activity"></script><script src="/qie-id.js?v=relay-sdk"></script><script src="/credential-digits.js?v=centered"></script><script src="/wallet-pull.js"></script><script src="/app.js?v=fiber-fulfillment"></script><script src="/wallet-send-qr.js?v=scanner-popup"></script><script src="/support-chat.js"></script><script type="module" src="/transfer-schedules.js?v=token-picker"></script><script src="/security.js?v=required-pin"></script><script type="module" src="/checkout-builder.js?v=invoice-pdf"></script><script type="module" src="/asset-swaps.js?v=uniswap-estimate"></script></body></html>

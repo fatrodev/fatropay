@@ -31,3 +31,13 @@ Two Fiber v0.10.1 nodes exchanged **1 test CKB** over a funded Pudge testnet cha
 - Fatropay webhook event: `evt_a3b41711-7521-4a33-b48a-682a82214077`
 
 The payment hash identifies the off-chain transfer. The explorer link identifies the on-chain funding transaction for its channel. The demo used a localhost webhook receiver and the same Fatropay signing and delivery queue used for merchant webhooks.
+
+## Fulfillment options
+
+Under **Create payment → Fiber Testnet**, choose a payment type.
+
+- **Usage credits** takes a credit quantity. In a verified `payment.confirmed` webhook, read `data.payment.fulfillment.quantity` and grant it to the order or account identified by the reference. Deduplicate by event or payment ID. The merchant application owns its own credit balance.
+- **Paid download** accepts a file up to 256 KiB. Fatropay stores the file encrypted with AES-256-GCM, using the invoice preimage as the key. Pay with a Fiber wallet or node that exposes the payment preimage. Paste that preimage into the paid checkout to decrypt and download the file in the browser. Never enter a wallet recovery phrase or private key. Sharing a checkout link does not reveal the file.
+- **Hold until fulfillment** prepares a hold invoice. When the checkout shows the payment is held, open the payment details in the merchant dashboard to settle it or cancel it. Sellers can also call `POST /api/v1/fiber-checkout/:id/resolve` with `{"action":"settle"}` or `{"action":"cancel"}`. Only successful settlement triggers the confirmation webhook. A hold can expire, so it suits short jobs.
+
+Each purchase requires its own invoice. Apply migration `202612180001_fiber_fulfillment.sql` for PostgreSQL deployments. The fulfillment tests use simulated Fiber RPC. Verify the wallet exposes the payment preimage before recording the paid download demo.

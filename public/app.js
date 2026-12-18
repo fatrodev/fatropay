@@ -391,6 +391,24 @@ function openMerchantPayment(payment) {
   const status = $('#merchant-payment-details-status');
   status.textContent = '';
   $('#merchant-payment-details-actions').replaceChildren(...paymentLinkActions(payment, status));
+  if (payment.kind==='hold' && ['open','received'].includes(payment.status)) {
+    for (const action of payment.status==='received' ? ['settle','cancel'] : ['cancel']) {
+      const button = element('button',action==='settle' ? 'Settle payment' : 'Cancel hold','secondary');
+      button.type = 'button';
+      button.onclick = async () => {
+        if (!confirm(action==='settle' ? 'Settle this held payment?' : 'Cancel this payment hold?')) return;
+        button.disabled = true;
+        try {
+          await api('/fiber-checkout/'+payment.id+'/resolve',{method:'POST',body:JSON.stringify({action})});
+          status.textContent = action==='settle' ? 'Payment settled.' : 'Payment hold canceled.';
+          await loadPayments();
+          button.closest('dialog').close();
+        } catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+      };
+      $('#merchant-payment-details-actions').append(button);
+    }
+  }
   openWalletModal('merchant-payment-details');
 }
 
@@ -458,6 +476,7 @@ function showCheckoutMethod(method) {
   $('#payment-fiber-fields').hidden = method==='crypto';
   for (const name of ['crypto','fiber','stellar'])
     $('#payment-method-'+name).setAttribute('aria-pressed',String(method===name));
+  $('#fiber-kind-fields').hidden = method!=='fiber';
   if (method!=='crypto') {
     const label = method==='fiber' ? 'Fiber' : 'Stellar';
     $('#payment-testnet-description').textContent = 'Create a payment link on '+label+' Testnet.';
@@ -472,15 +491,40 @@ for (const method of ['crypto','fiber','stellar']) {
     showCheckoutMethod(method);
   };
 }
+function showFulfillmentFields() {
+  $('#fiber-credit-fields').hidden = $('#fiber-kind').value !== 'credits';
+  $('#fiber-download-fields').hidden = $('#fiber-kind').value !== 'download';
+}
+$('#fiber-kind').onchange = showFulfillmentFields;
 $('#create-fiber-payment').onsubmit = async event => {
   event.preventDefault();
   const form = event.currentTarget, button = event.submitter, method = checkoutMethod;
   if (button.disabled || method==='crypto') return;
   button.disabled = true;
-  const body = JSON.stringify({reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value});
+  const details = {reference:$('#fiber-order-reference').value.trim(),amount:$('#fiber-order-amount').value};
+  const status = $('#payment-message');
+  try {
+    if (method==='fiber') {
+      details.kind = $('#fiber-kind').value;
+      if (details.kind==='credits') details.quantity = Number($('#fiber-credit-quantity').value);
+      if (details.kind==='download') {
+        const file = $('#fiber-product-file').files[0];
+        if (!file?.size || file.size > 256*1024) throw Error('Choose a file up to 256 KB.');
+        details.filename = file.name;
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        let binary = '';
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        details.file = btoa(binary);
+      }
+    }
+  } catch (error) {
+    status.textContent = error.message;
+    button.disabled = false;
+    return;
+  }
+  const body = JSON.stringify(details);
   if (testnetDraft?.body !== body || testnetDraft.method !== method)
     testnetDraft = {body,method,key:crypto.randomUUID()};
-  const status = $('#payment-message');
   const label = method==='fiber' ? 'Fiber' : 'Stellar';
   status.textContent = 'Creating '+label+' checkout…';
   try {
@@ -492,6 +536,7 @@ $('#create-fiber-payment').onsubmit = async event => {
       $('#payment-result').replaceChildren(link,...paymentLinkActions(payment,status).slice(0,1));
       status.textContent = label+' payment link ready.';
       form.reset();
+      showFulfillmentFields();
     }
     void loadPayments().catch(()=>{});
   } catch (error) {if (checkoutMethod===method) status.textContent = error.message;}
